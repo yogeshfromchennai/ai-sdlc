@@ -1320,3 +1320,4 @@ body {
 .notify-pop hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }
 .notify-pop .btn { align-self: flex-start; margin-top: 4px; }
 .notify .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.pr-refresh { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }

@@ -7,8 +7,30 @@ export function PrLine({ id, hasBranch, autoMerge, done }: { id: string; hasBran
   const [st, setSt] = useState<PrStatus | null>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
-  const load = () => repoApi.prStatus(id).then(setSt, (e: Error) => setErr(e.message));
-  useEffect(() => { load(); }, [id]);
+  const [checking, setChecking] = useState(false);
+  const [checkedAt, setCheckedAt] = useState(0);
+  const [, tick] = useState(0);
+  const load = () => {
+    setChecking(true);
+    return repoApi.prStatus(id).then((v) => { setSt(v); setErr(""); setCheckedAt(Date.now()); }, (e: Error) => setErr(e.message))
+      .finally(() => setChecking(false));
+  };
+  useEffect(() => {
+    load();
+    // GitHub works out conflicts in the background, so check again every minute while the item is open
+    const poll = window.setInterval(() => { if (document.visibilityState === "visible") load(); }, 60_000);
+    const clock = window.setInterval(() => tick((n) => n + 1), 15_000);
+    return () => { window.clearInterval(poll); window.clearInterval(clock); };
+  }, [id]);
+  const ago = checkedAt ? Math.round((Date.now() - checkedAt) / 1000) : 0;
+  const when = !checkedAt ? "" : ago < 10 ? "checked just now" : ago < 60 ? `checked ${ago}s ago` : `checked ${Math.round(ago / 60)} min ago`;
+  const refresh = (
+    <span className="pr-refresh">
+      <button className="btn small" disabled={checking} onClick={load} title="Ask GitHub for the pull request's state now">
+        {checking ? "Checking…" : "⟳ Check again"}</button>
+      {when && <span className="muted small">{when}</span>}
+    </span>
+  );
   const act = (what: string, call: () => Promise<unknown>) => {
     setBusy(what);
     setErr("");
@@ -29,6 +51,7 @@ export function PrLine({ id, hasBranch, autoMerge, done }: { id: string; hasBran
           <span className="muted">None yet</span>
           <button className="btn" disabled={!!busy} onClick={() => act("open", () => repoApi.openPr(id))}>
             {busy === "open" ? "Opening…" : "Open pull request"}</button>
+          {refresh}
           {err && <span className="error dl-note">{err}</span>}
         </div>
       </div>
@@ -52,6 +75,7 @@ export function PrLine({ id, hasBranch, autoMerge, done }: { id: string; hasBran
         <button className="btn" disabled={!!busy} onClick={() => act("open", () => repoApi.openPr(id))}
           title="Push the latest work and refresh the PR description">{busy === "open" ? "Updating…" : "Update PR"}</button>
       )}
+      {refresh}
       {st.conflicts && <span className="dl-note small bad-note">Resolve the conflicts on GitHub or locally, then push.</span>}
       {!merged && autoMerge && <span className="dl-note muted small">Merges automatically after your Release approval.</span>}
       {st.error && <span className="error dl-note">{st.error}</span>}
