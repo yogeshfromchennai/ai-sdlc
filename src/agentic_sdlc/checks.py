@@ -71,12 +71,20 @@ def coverage_percent(folder: Path, output: str = "") -> float | None:
 
 
 def _base(root: Path) -> str | None:
-    """The commit the work-item branch started from: where it meets main/master."""
-    for b in ("main", "master"):
+    """Where the work-item branch meets main/master. The remote copy counts too: when the local main is behind
+    (pull requests merged on GitHub), the newest meeting point is used, so work already on main is not counted as
+    the branch's own."""
+    found = []
+    for b in ("main", "origin/main", "master", "origin/master"):
         r = subprocess.run(["git", "merge-base", "HEAD", b], cwd=root, capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-    return None
+            found.append(r.stdout.strip())
+    best = found[0] if found else None
+    for sha in found[1:]:
+        if sha != best and subprocess.run(["git", "merge-base", "--is-ancestor", best, sha], cwd=root,
+                                          capture_output=True).returncode == 0:
+            best = sha  # newer: the older meeting point is its ancestor
+    return best
 
 
 def changed_files(root: Path) -> list[str]:
@@ -89,12 +97,13 @@ def changed_files(root: Path) -> list[str]:
 
 
 def commit_messages(root: Path, req: str) -> list[dict[str, str]] | None:
-    """Commits on the work-item branch since it left main (None when there is no base to compare with)."""
+    """Commits on the work-item branch since it left main, without merge commits: GitHub writes those titles
+    ("Merge pull request #7 ..."), nobody chooses them (None when there is no base to compare with)."""
     base = _base(root)
     if not base:
         return None
     try:
-        out = gitops.git(root, "log", "--format=%h%x09%s", f"{base}..HEAD")
+        out = gitops.git(root, "log", "--no-merges", "--format=%h%x09%s", f"{base}..HEAD")
     except gitops.GitError:
         return None
     return [dict(zip(("sha", "subject"), line.split("\t", 1))) for line in out.splitlines() if "\t" in line]
