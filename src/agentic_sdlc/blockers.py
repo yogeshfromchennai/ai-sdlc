@@ -309,7 +309,9 @@ def find(root: Path, cfg: dict[str, Any], req: str, running: bool = False) -> li
         out.append({"code": "agent_help", "title": "The last run asked for help", "detail": asked,
                     "action": "read", "blocking": False, **help_steps(asked),
                     "files": list(dict.fromkeys(mentioned + stage_files))[:10],
-                    "decision": bool(re.search(r"decide|decision|accept|whether|approve|confirm|sign.?off", asked, re.I))})
+                    # every request for help can need a person's answer ("do X first, or narrow Y"), not only ones
+                    # that say "decide" or "accept", so the answer box is always offered
+                    "decision": True})
     return out
 
 
