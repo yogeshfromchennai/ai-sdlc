@@ -1,11 +1,36 @@
 import { useEffect, useState } from "react";
-import { jiraApi, type JiraStatus, typeOf, type Item, type Metrics, type Project } from "../api";
+import { api, jiraApi, type Effort, type JiraStatus, typeOf, usd, type Item, type Metrics, type Project } from "../api";
 import { StatusBadge, TypeBadge } from "./Status";
 
 const SHORT: Record<string, string> = {
   requirements: "Req", design: "Design", planning: "Plan", development: "Dev", cicd: "CI/CD",
   qa: "QA", release: "Release", production: "Prod", monitoring: "Monitor",
 };
+
+const hrs = (h: number) => (h > 0 && h < 0.1 ? "<0.1 h" : h < 10 ? `${h.toFixed(1)} h` : `${Math.round(h)} h`);
+
+function AiCell({ e }: { e?: Effort }) {
+  if (!e?.ai) return <span className="muted" title="No agent has worked on this yet">–</span>;
+  const { cost_usd, hours, runs, estimated } = e.ai;
+  return (
+    <span className="effort" title={`${runs} agent run${runs === 1 ? "" : "s"}, ${hrs(hours)} of agent working time (waiting for a person is not counted). `
+      + (estimated ? "Part of the cost is estimated from tokens, because some runs reported no total." : "Cost as reported by Claude Code.")}>
+      <b>{estimated ? "~" : ""}{usd(cost_usd)}</b><span className="muted small">{hrs(hours)}</span>
+    </span>
+  );
+}
+
+function HumanCell({ e }: { e?: Effort }) {
+  if (!e?.human) return <span className="muted" title="Estimated once the requirements are written">–</span>;
+  const { hours, done_hours, basis, rough, parts } = e.human;
+  return (
+    <span className="effort" title={`Estimate for one backend engineer with 3–5 years of experience, not a measurement.\nBased on ${basis}.\n`
+      + parts.map((p) => `${p.stage}: ${p.hours} h`).join("\n")}>
+      <b>~{hrs(hours)}</b>
+      <span className="muted small">{done_hours >= hours ? "all done" : done_hours > 0 ? `${hrs(done_hours)} done` : rough ? "rough" : "not started"}</span>
+    </span>
+  );
+}
 
 export function Pipeline({ items, project, metrics, selected, select }: {
   items: Item[]; project: Project | null; metrics: Metrics | null; selected: string | null; select: (id: string) => void;
@@ -18,6 +43,8 @@ export function Pipeline({ items, project, metrics, selected, select }: {
     return prod.length ? { live: true, version: prod[prod.length - 1].version } : { live: false };
   };
   const [type, setType] = useState<string>("all");
+  const [effort, setEffort] = useState<Record<string, Effort>>({});
+  useEffect(() => { api.effort().then(setEffort, () => {}); }, [items]);
   const [jira, setJira] = useState<JiraStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -95,6 +122,8 @@ export function Pipeline({ items, project, metrics, selected, select }: {
                   </th>
                 ))}
                 <th title="Merged, deployed and recorded by a person after the Release approval">Go live</th>
+                <th title="What the agents have used so far: cost and working time">AI usage</th>
+                <th title="Estimated hours for one backend engineer with 3–5 years of experience to do the same work">Human effort</th>
               </tr>
             </thead>
             <tbody>
@@ -123,6 +152,8 @@ export function Pipeline({ items, project, metrics, selected, select }: {
                         : <span className="golive-cell ready" title="Ready to go live: a person merges, deploys and records it">🚀 Ready</span>;
                     })()}
                   </td>
+                  <td><AiCell e={effort[it.id]} /></td>
+                  <td><HumanCell e={effort[it.id]} /></td>
                 </tr>
               ))}
             </tbody>

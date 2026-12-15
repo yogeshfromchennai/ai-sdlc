@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { agentTitle, codersApi, settingsApi, type DocFormat, type ModelSettings, type Settings as Data } from "../api";
 import { AgentAvatar } from "./Avatar";
+import { Connectors } from "./Connectors";
 
 const TIERS = ["haiku", "sonnet", "opus"];
 
@@ -107,6 +108,8 @@ export function Settings({ openFile, openLibrary }: { openFile: (path: string) =
           {counts.map(([t, n]) => <div key={t}><b>{n}</b><span>on {t}</span></div>)}
         </div>
       </div>
+
+      <Connectors />
 
       <section>
         <h2 className="lib-h2">Development <span className="muted small">stages.development.parallel_coders</span></h2>

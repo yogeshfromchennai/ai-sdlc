@@ -1,5 +1,6 @@
 # Starts the Agentic SDLC dashboard for the ShopKube (ecom) repo.
-# Every start reads the external settings file below (Jira, GitHub, Potpie/Neo4j), so edit that file to change them.
+# Connections (Jira, GitHub, Claude, Potpie/Neo4j) are set in the dashboard under Settings > Connectors.
+# The settings file below is optional: it fills in whatever is not saved there.
 param(
     [string]$SettingsFile = 'C:\Users\yoges\.config\agentic-sdlc\ecom.env',
     [string]$Repo         = 'C:\Users\yoges\code\ecom'
@@ -12,15 +13,11 @@ $env:Path = "C:\Users\yoges\.local\bin;$env:JAVA_HOME\bin;C:\Program Files\nodej
 $env:SDLC_CLAUDE_BIN = 'C:\Users\yoges\.local\bin\claude.exe'
 
 # --- Load the external settings file ---
-if (-not (Test-Path $SettingsFile)) {
-    Write-Host "Settings file not found: $SettingsFile" -ForegroundColor Red
-    Write-Host "Create it with JIRA_EMAIL, JIRA_API_TOKEN (and optionally GH_TOKEN), then start again." -ForegroundColor Red
-    exit 1
-}
+$lines = if (Test-Path $SettingsFile) { Get-Content $SettingsFile -Encoding UTF8 } else { @() }
 $allowed = 'JIRA_BASE_URL', 'JIRA_EMAIL', 'JIRA_API_TOKEN', 'JIRA_PAT', 'GH_TOKEN',
            'CONTEXT_ENGINE_BACKEND', 'CONTEXT_ENGINE_NEO4J_URI', 'CONTEXT_ENGINE_NEO4J_USERNAME', 'CONTEXT_ENGINE_NEO4J_PASSWORD'
 $loaded = @()
-foreach ($line in Get-Content $SettingsFile -Encoding UTF8) {
+foreach ($line in $lines) {
     $t = $line.Trim()
     if (-not $t -or $t.StartsWith('#')) { continue }
     $key, $value = $t -split '=', 2
@@ -35,7 +32,7 @@ $env:JIRA_ENV_FILE = $SettingsFile
 # Report what is configured (names only, never values).
 Write-Host "Settings: $SettingsFile" -ForegroundColor Cyan
 $jiraOk = ($loaded -contains 'JIRA_PAT') -or (($loaded -contains 'JIRA_EMAIL') -and ($loaded -contains 'JIRA_API_TOKEN'))
-Write-Host ("  Jira:   " + $(if ($jiraOk) { 'credentials set' } else { 'MISSING JIRA_EMAIL / JIRA_API_TOKEN - stories will not be imported' })) -ForegroundColor $(if ($jiraOk) { 'Green' } else { 'Yellow' })
+Write-Host ("  Jira:   " + $(if ($jiraOk) { 'credentials set' } else { 'not in the settings file - uses Settings > Connectors' })) -ForegroundColor $(if ($jiraOk) { 'Green' } else { 'Yellow' })
 if ($loaded -contains 'GH_TOKEN') { $gh = 'GH_TOKEN set' }
 else {
     & gh auth status *> $null
@@ -43,17 +40,19 @@ else {
 }
 Write-Host "  GitHub: $gh" -ForegroundColor $(if ($gh -like 'NOT*') { 'Yellow' } else { 'Green' })
 
-# --- Potpie code graph: Neo4j container + daemon started with the settings above ---
+# --- Potpie code graph: Neo4j container, plus the daemon when its settings come from the file ---
+# (with settings saved under Connectors, the dashboard starts the daemon itself)
+$env:Path = "C:\Program Files\Docker\Docker\resources\bin;$env:Path"
+& docker start potpie-neo4j *> $null
+$neoUp = $LASTEXITCODE -eq 0
 if ($loaded -contains 'CONTEXT_ENGINE_NEO4J_PASSWORD') {
-    $env:Path = "C:\Program Files\Docker\Docker\resources\bin;$env:Path"
-    & docker start potpie-neo4j *> $null
-    $neo = if ($LASTEXITCODE -eq 0) { 'Neo4j container running' } else { 'Neo4j container NOT running (is Docker Desktop up? run setup-potpie.ps1)' }
+    $neo = if ($neoUp) { 'Neo4j container running' } else { 'Neo4j container NOT running (is Docker Desktop up? run setup-potpie.ps1)' }
     Set-Location $Repo
     & potpie daemon restart *> $null
     $pp = if ($LASTEXITCODE -eq 0) { "daemon up, backend $env:CONTEXT_ENGINE_BACKEND" } else { 'daemon failed to start - run: potpie doctor' }
     Write-Host "  Potpie: $pp; $neo" -ForegroundColor $(if ($neo -like '*NOT*' -or $pp -like '*failed*') { 'Yellow' } else { 'Green' })
 } else {
-    Write-Host '  Potpie: no Neo4j settings - run setup-potpie.ps1' -ForegroundColor Yellow
+    Write-Host "  Potpie: uses Settings > Connectors; Neo4j container $(if ($neoUp) { 'running' } else { 'NOT running (is Docker Desktop up?)' })" -ForegroundColor $(if ($neoUp) { 'Green' } else { 'Yellow' })
 }
 
 Set-Location $Repo

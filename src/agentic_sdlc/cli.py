@@ -999,10 +999,22 @@ def cmd_mcp(a: argparse.Namespace) -> None:
     serve_mcp(str(root))
 
 
+def _apply_connectors() -> list[str]:
+    """Use what a person saved under Settings > Connectors. Returns the names that were set."""
+    from . import connectors
+
+    try:
+        return connectors.apply()
+    except connectors.ConnectorError as e:
+        print(f"sdlc: the saved connectors were not loaded: {e}", file=sys.stderr)
+        return []
+
+
 def cmd_jira(a: argparse.Namespace) -> None:
     from . import jira
 
     root, cfg = _ctx()
+    _apply_connectors()
     if a.jira_cmd == "status":
         _out(jira.status(root, cfg))
         return
@@ -1033,6 +1045,9 @@ def cmd_dashboard(a: argparse.Namespace) -> None:
             return
         raise state.StateError(f"Port {a.port} already has the dashboard of {running}. Stop that one, or give this "
                                f"project its own port: sdlc dashboard --port <n> (or dashboard.port in sdlc.config.yaml)")
+    if any(k.startswith("CONTEXT_ENGINE_") for k in _apply_connectors()):
+        from . import connectors
+        connectors.restart_potpie(root)
     print(f"Agentic SDLC dashboard for {root.name}: {url}  (Ctrl+C to stop)")
     if not a.no_open:
         import webbrowser

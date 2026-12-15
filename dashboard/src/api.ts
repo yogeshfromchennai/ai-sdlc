@@ -46,6 +46,11 @@ export interface Defect {
   log: { ts: string; action: string; note: string; by: string }[];
 }
 
+export interface Effort {
+  ai: { cost_usd: number; hours: number; runs: number; estimated: boolean } | null;
+  human: { hours: number; done_hours: number; basis: string; rough: boolean; parts: { stage: string; hours: number }[] } | null;
+}
+
 export interface Item {
   id: string;
   title: string;
@@ -264,6 +269,7 @@ export const api = {
     req<SdlcEvent[]>(`/api/events?limit=${limit}${reqId ? `&req=${reqId}` : ""}`),
   live: () => req<LiveAgent[]>("/api/live"),
   metrics: () => req<Metrics>("/api/metrics"),
+  effort: () => req<Record<string, Effort>>("/api/effort"),
   file: (path: string) => req<{ path: string; content: string }>(`/api/file?path=${encodeURIComponent(path)}`),
   approve: (id: string, comment: string) => post(`/api/items/${id}/approve`, { comment }),
   reject: (id: string, comment: string) => post(`/api/items/${id}/reject`, { comment }),
@@ -633,6 +639,20 @@ export interface Settings {
   development: { parallel_coders: number; max: number };
   prices: Record<string, { input: number; output: number }>;
 }
+
+export interface ConnectorField {
+  key: string; label: string; kind: "text" | "url" | "secret" | "program"; hint: string; optional: boolean;
+  set: boolean; source: "settings" | "env" | null; value: string; // a secret's value is never sent
+}
+export interface Connector { name: string; title: string; text: string; fields: ConnectorField[] }
+
+export const connectorsApi = {
+  all: () => req<Connector[]>("/api/connectors"),
+  save: (name: string, values: Record<string, string>, clear: string[]) =>
+    send<Connector[]>(`/api/connectors/${name}`, "PUT", { values, clear }),
+  test: (name: string) => send<{ ok: boolean; detail: string }>(`/api/connectors/${name}/test`, "POST"),
+  importEnv: () => send<{ imported: number; connectors: Connector[] }>("/api/connectors/import", "POST"),
+};
 
 export const settingsApi = {
   get: () => req<Settings>("/api/settings"),

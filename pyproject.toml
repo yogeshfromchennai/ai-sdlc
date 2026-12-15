@@ -22,6 +22,7 @@ dependencies = [
     "uvicorn>=0.29",
     "mcp>=1.9,<2",
     "packaging>=24",
+    "keyring>=25",
 ]
 
 [project.urls]

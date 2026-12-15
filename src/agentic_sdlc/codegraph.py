@@ -195,7 +195,7 @@ def _neo4j(statement: str, params: dict[str, Any] | None = None) -> list[list[An
     user = os.environ.get("CONTEXT_ENGINE_NEO4J_USERNAME") or os.environ.get("NEO4J_USERNAME") or "neo4j"
     pw = os.environ.get("CONTEXT_ENGINE_NEO4J_PASSWORD") or os.environ.get("NEO4J_PASSWORD")
     if not pw:
-        raise RuntimeError("The dashboard has no Neo4j password (CONTEXT_ENGINE_NEO4J_PASSWORD in the settings file)")
+        raise RuntimeError("The dashboard has no Neo4j password (add it under Settings > Connectors > Potpie)")
     http = os.environ.get("CONTEXT_ENGINE_NEO4J_HTTP_URL")
     if not http:
         host = urlparse(os.environ.get("CONTEXT_ENGINE_NEO4J_URI") or "bolt://127.0.0.1:7687").hostname or "127.0.0.1"

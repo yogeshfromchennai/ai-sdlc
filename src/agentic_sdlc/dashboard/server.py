@@ -82,6 +82,11 @@ class Settings(BaseModel):
     models: dict[str, Any] | None = None
 
 
+class ConnectorValues(BaseModel):
+    values: dict[str, str] = {}
+    clear: list[str] = []
+
+
 class Parallel(BaseModel):
     parallel_coders: int | None = None
 
@@ -425,6 +430,48 @@ def create_app(root: Path) -> FastAPI:
                                      if v is not None))
         return out
 
+    from .. import connectors
+
+    def connectors_changed(changed: list[str]) -> None:
+        if not changed:
+            return
+        events.emit(root, "connectors_changed", by=_who(), detail=", ".join(changed))  # names only, never values
+        if any(connectors.FIELDS[k]["connector"] == "potpie" for k in changed):
+            connectors.restart_potpie(root)
+
+    @app.get("/api/connectors")
+    def get_connectors() -> list[dict[str, Any]]:
+        """Jira, GitHub, agent CLIs and Potpie: what is set and where it comes from. Never a secret's value."""
+        try:
+            return connectors.read()
+        except connectors.ConnectorError as e:
+            raise HTTPException(500, str(e)) from e
+
+    @app.put("/api/connectors/{name}", dependencies=[Depends(person)])
+    def put_connector(name: str, body: ConnectorValues) -> list[dict[str, Any]]:
+        try:
+            connectors_changed(connectors.save(name, body.values, body.clear))
+            return connectors.read()
+        except connectors.ConnectorError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.post("/api/connectors/import", dependencies=[Depends(person)])
+    def import_connectors() -> dict[str, Any]:
+        """Move what the env file or environment provides into Settings."""
+        try:
+            changed = connectors.import_env()
+            connectors_changed(changed)
+            return {"imported": len(changed), "connectors": connectors.read()}
+        except connectors.ConnectorError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.post("/api/connectors/{name}/test", dependencies=[Depends(person)])
+    def test_connector(name: str) -> dict[str, Any]:
+        try:
+            return {"ok": True, "detail": connectors.test(name, root, cfg())}
+        except connectors.ConnectorError as e:
+            return {"ok": False, "detail": str(e)}
+
     @app.put("/api/settings/parallel", dependencies=[Depends(person)])
     def put_parallel_default(p: Parallel) -> dict[str, Any]:
         """The project default for coders working on one item at once."""
@@ -479,6 +526,13 @@ def create_app(root: Path) -> FastAPI:
     @app.get("/api/items")
     def items() -> list[dict[str, Any]]:
         return state.load_all(root)
+
+    @app.get("/api/effort")
+    def get_effort() -> dict[str, Any]:
+        """Per item: what the agents cost (USD, working hours) and the estimated hours for a person."""
+        from .. import effort
+        active = {r["req"] for r in runner.list() if r["status"] == "running"}
+        return effort.summarize(root, state.load_all(root), events.read(root), cfg(), active, events.now())
 
     @app.get("/api/items/{req}")
     def item(req: str) -> dict[str, Any]:

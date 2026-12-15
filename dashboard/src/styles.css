@@ -1321,3 +1321,19 @@ body {
 .notify-pop .btn { align-self: flex-start; margin-top: 4px; }
 .notify .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .pr-refresh { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+
+/* AI usage and human effort per work item */
+.effort { display: inline-flex; flex-direction: column; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.effort b { font-weight: 600; }
+
+/* Settings > Connectors */
+.conn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; margin-top: 10px; }
+.conn-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+.conn-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.conn-field > span:first-child { display: flex; gap: 4px; align-items: baseline; }
+.conn-source { margin-left: auto; }
+.conn-input { display: flex; gap: 8px; align-items: center; }
+.conn-input input { flex: 1; min-width: 0; font: inherit; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: inherit; }
+.conn-actions { display: flex; gap: 8px; }
+.conn-import { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.conn-ok { color: var(--done, #2e7d32); }

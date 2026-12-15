@@ -86,8 +86,8 @@ def _auth_header() -> str:
     email, token = os.environ.get("JIRA_EMAIL"), os.environ.get("JIRA_API_TOKEN")
     if email and token:
         return "Basic " + base64.b64encode(f"{email}:{token}".encode()).decode()
-    raise JiraError("No Jira credentials: put JIRA_EMAIL=... and JIRA_API_TOKEN=... (Cloud) or JIRA_PAT=... "
-                    "(Server/DC) in jira.env next to sdlc.config.yaml, or set them in the environment that runs `sdlc`")
+    raise JiraError("No Jira credentials: add them in the dashboard under Settings > Connectors > Jira, or set "
+                    "JIRA_EMAIL and JIRA_API_TOKEN (Cloud) or JIRA_PAT (Server/DC) in the environment that runs `sdlc`")
 
 
 def _check(j: dict[str, Any]) -> None:
