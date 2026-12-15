@@ -41,9 +41,9 @@ def available(root: Path, cfg: dict | None = None) -> bool:
     return git_installed() and (root / ".git").exists()
 
 
-def git(root: Path, *args: str, check: bool = True) -> str:
+def git(root: Path, *args: str, check: bool = True, timeout: float | None = None) -> str:
     try:
-        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:
         if check:
             raise GitError("git is not installed. This project runs without git; this step needs it.")

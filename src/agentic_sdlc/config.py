@@ -137,6 +137,8 @@ def build_config(answers: dict[str, Any]) -> dict[str, Any]:
     }
     if answers.get("models"):
         cfg["models"] = answers["models"]
+    if "autonomous_loop" in answers:
+        cfg["autonomous_loop"] = answers["autonomous_loop"]
     if answers.get("environments"):
         cfg["environments"] = answers["environments"]
     if answers.get("standards"):
@@ -221,6 +223,13 @@ def validate(cfg: dict[str, Any]) -> None:
     dev = cfg.get("stages", {}).get("development", {})
     if not (isinstance(dev.get("parallel_coders", 1), int) and dev.get("parallel_coders", 1) >= 1):
         errors.append("stages.development.parallel_coders must be an integer >= 1")
+    if "autonomous_loop" in cfg:
+        from .loop_agents import validate_options
+
+        try:
+            validate_options(cfg["autonomous_loop"])
+        except ValueError as exc:
+            errors.append(f"autonomous_loop: {exc}")
     if errors:
         raise ConfigError("Invalid config:\n  - " + "\n  - ".join(errors))
 

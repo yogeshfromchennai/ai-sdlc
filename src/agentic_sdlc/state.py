@@ -744,6 +744,8 @@ def next_action(root: Path, cfg: dict[str, Any], req: str) -> dict[str, Any]:
     out = {**base, "action": "run_stage", "stage_status": st["status"], "steps": steps,
            "feedback": st["feedback"][-1]["comment"] if st["feedback"] else None,
            "inputs": [p for p in _inputs_for(cur, item) if (root / p).exists()]}
+    if cur == "development" and cfg.get("autonomous_loop", {}).get("enabled"):
+        out["autonomous_loop"] = True
     if cur == "qa":
         defects = item.get("defects", [])
         out["defects"] = [{k: d[k] for k in ("id", "title", "severity", "blocker", "status", "task")} for d in defects]
