@@ -144,6 +144,16 @@ def cmd_next(a: argparse.Namespace) -> None:
     _out(state.next_action(root, cfg, a.req))
 
 
+def cmd_loop(a: argparse.Namespace) -> None:
+    from .autonomous import run
+
+    root, cfg = _ctx()
+    result = run(root, cfg, a.req, feedback=a.pr_feedback)
+    _out(result)
+    if result["action"] == "human_needed":
+        raise state.StateError(result["reason"])
+
+
 def _set_active(root: Path, req: str, stage: str) -> None:
     """Tell the plugin hook which work item the main session is on (fallback tagging)."""
     run = root / ".sdlc" / "run"
@@ -1118,6 +1128,11 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=hlp)
         s.add_argument("req")
         s.set_defaults(fn=fn)
+
+    s = sub.add_parser("loop", help="run bounded Development tasks on the prepared work-item branch")
+    s.add_argument("req")
+    s.add_argument("--pr-feedback", action="store_true", help="inspect current PR checks before handoff")
+    s.set_defaults(fn=cmd_loop)
 
     s = sub.add_parser("prepare", help="switch to branch sdlc/<REQ> and commit SDLC files (spec, ADR, plan)")
     s.add_argument("req")

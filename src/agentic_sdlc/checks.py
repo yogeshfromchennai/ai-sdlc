@@ -11,6 +11,7 @@ completed until the latest run passed after the last merged task.
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -70,43 +71,61 @@ def coverage_percent(folder: Path, output: str = "") -> float | None:
     return float(m[-1]) if m else None
 
 
-def _base(root: Path) -> str | None:
+def _base(root: Path, remaining: Callable[[], float] | None = None) -> str | None:
     """Where the work-item branch meets main/master. The remote copy counts too: when the local main is behind
     (pull requests merged on GitHub), the newest meeting point is used, so work already on main is not counted as
     the branch's own."""
     found = []
     for b in ("main", "origin/main", "master", "origin/master"):
-        r = subprocess.run(["git", "merge-base", "HEAD", b], cwd=root, capture_output=True, text=True)
+        r = subprocess.run(["git", "merge-base", "HEAD", b], cwd=root, capture_output=True, text=True,
+                           timeout=remaining() if remaining else None)
         if r.returncode == 0 and r.stdout.strip():
             found.append(r.stdout.strip())
     best = found[0] if found else None
     for sha in found[1:]:
         if sha != best and subprocess.run(["git", "merge-base", "--is-ancestor", best, sha], cwd=root,
-                                          capture_output=True).returncode == 0:
+                                          capture_output=True, timeout=remaining() if remaining else None).returncode == 0:
             best = sha  # newer: the older meeting point is its ancestor
     return best
 
 
-def changed_files(root: Path) -> list[str]:
+def changed_files(root: Path, *, remaining: Callable[[], float] | None = None) -> list[str]:
     try:
-        base = _base(root)
+        base = _base(root, remaining)
         args = ["diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD"] if base else ["ls-files"]
-        return [p for p in gitops.git(root, *args).splitlines() if p]
+        return [p for p in gitops.git(root, *args, timeout=remaining() if remaining else None).splitlines() if p]
     except gitops.GitError:
+        if remaining:
+            raise
         return []
 
 
-def commit_messages(root: Path, req: str) -> list[dict[str, str]] | None:
+def commit_messages(root: Path, req: str, *, remaining: Callable[[], float] | None = None) -> list[dict[str, str]] | None:
     """Commits on the work-item branch since it left main, without merge commits: GitHub writes those titles
     ("Merge pull request #7 ..."), nobody chooses them (None when there is no base to compare with)."""
-    base = _base(root)
+    base = _base(root, remaining)
     if not base:
         return None
     try:
-        out = gitops.git(root, "log", "--no-merges", "--format=%h%x09%s", f"{base}..HEAD")
+        out = gitops.git(root, "log", "--no-merges", "--format=%h%x09%s", f"{base}..HEAD",
+                         timeout=remaining() if remaining else None)
     except gitops.GitError:
+        if remaining:
+            raise
         return None
     return [dict(zip(("sha", "subject"), line.split("\t", 1))) for line in out.splitlines() if "\t" in line]
+
+
+def find_secret(line: str, is_test: bool = False) -> str | None:
+    """The kind of secret a line contains, if any. Placeholders and plain words are not secrets."""
+    for kind, pattern in SECRET_PATTERNS:
+        m = pattern.search(line)
+        if not m or PLACEHOLDER.search(value := m.group(m.lastindex or 0)):
+            continue
+        if kind == GENERIC and (is_test or WORDS.fullmatch(value)):
+            continue
+        return kind
+    return None
 
 
 def scan_secrets(root: Path, files: list[str]) -> list[dict[str, Any]]:
@@ -121,14 +140,8 @@ def scan_secrets(root: Path, files: list[str]) -> list[dict[str, Any]]:
             continue  # binary
         is_test = bool(TEST_PATH.search(rel))
         for n, line in enumerate(lines, 1):
-            for kind, pattern in SECRET_PATTERNS:
-                m = pattern.search(line)
-                if not m or PLACEHOLDER.search(value := m.group(m.lastindex or 0)):
-                    continue
-                if kind == GENERIC and (is_test or WORDS.fullmatch(value)):
-                    continue
+            if kind := find_secret(line, is_test):
                 findings.append({"file": rel, "line": n, "kind": kind})
-                break
     return findings
 
 
@@ -145,7 +158,9 @@ def _run(root: Path, name: str, cmd: str) -> dict[str, Any]:
             "seconds": round(time.monotonic() - start, 1), "output": tail}
 
 
-def run(root: Path, req: str, cfg: dict[str, Any]) -> dict[str, Any]:
+def run(root: Path, req: str, cfg: dict[str, Any], *,
+        runner: Callable[[Path, str, str], dict[str, Any]] = _run,
+        publish: bool = True, remaining: Callable[[], float] | None = None) -> dict[str, Any]:
     from .config import components  # every component's checks, each in its own folder
 
     comps = components(cfg)
@@ -156,7 +171,7 @@ def run(root: Path, req: str, cfg: dict[str, Any]) -> dict[str, Any]:
             if c["commands"].get(name):
                 configured.add(name)
                 label = f"{c['name']}: {name}" if c["name"] else name
-                r = _run(root / c["path"], label, c["commands"][name])
+                r = runner(root / c["path"], label, c["commands"][name])
                 if name == "coverage":
                     pct = coverage_percent(root / c["path"], r["output"])
                     r["coverage"] = pct
@@ -170,33 +185,35 @@ def run(root: Path, req: str, cfg: dict[str, Any]) -> dict[str, Any]:
         cmd = (cfg.get("stack", {}).get("commands") or {}).get(name)
         if cmd and comps[0]["name"] and name not in configured:
             configured.add(name)
-            results.append(_run(root, name, cmd))
+            results.append(runner(root, name, cmd))
     for name in (cfg.get("_org") or {}).get("required_commands") or []:  # company policy: these must be set up
         if name not in configured and not (cfg.get("stack", {}).get("commands") or {}).get(name):
             results.append({"name": name, "command": "(not configured)", "seconds": 0, "status": "failed",
                             "exit_code": 1, "output": f"{cfg['_org'].get('name') or 'Company'} policy requires a "
                                                       f"`{name}` check: add it to stack.commands"})
-    msgs = commit_messages(root, req)
+    msgs = commit_messages(root, req, remaining=remaining)
     if msgs is not None:
         bad = [m for m in msgs if not (m["subject"].startswith(f"{req}:") or m["subject"].startswith(f"{req}/"))]
         results.append({"name": "commit messages (built-in)", "command": f"{len(msgs)} commits start with {req}",
                         "seconds": 0, "status": "failed" if bad else "passed", "exit_code": 1 if bad else 0,
                         "output": "\n".join(f"{m['sha']} {m['subject']}" for m in bad[:20])})
-    files = changed_files(root)
+    files = changed_files(root, remaining=remaining)
     found = scan_secrets(root, files)
     results.append({"name": "secret scan (built-in)", "command": f"{len(files)} changed files", "seconds": 0,
                     "status": "failed" if found else "passed", "exit_code": 1 if found else 0,
                     "output": "\n".join(f"{f['file']}:{f['line']} {f['kind']}" for f in found)})
     head = ""
     try:
-        head = gitops.git(root, "rev-parse", "--short", "HEAD").strip()
+        head = gitops.git(root, "rev-parse", "--short", "HEAD", timeout=remaining() if remaining else None).strip()
     except gitops.GitError:
-        pass
+        if remaining:
+            raise
     covs = [r["coverage"] for r in results if r.get("coverage") is not None]
     report = {"ts": events.now(), "head": head, "passed": all(r["status"] == "passed" for r in results),
               "coverage": min(covs) if covs else None,
               "results": results, "not_configured": [c for c in CHECK_COMMANDS if c not in configured]}
-    write_report(root, req, report)
+    if publish:
+        write_report(root, req, report)
     return report
 
 
@@ -216,5 +233,5 @@ def write_report(root: Path, req: str, report: dict[str, Any]) -> Path:
             lines += ["", f"## {r['name']}: {r['status']}", "", "```", r["output"], "```"]
     p = root / "docs" / "dev" / req / "checks.md"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(lines) + "\n")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return p

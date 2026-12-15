@@ -74,7 +74,7 @@ def ai(evs: list[dict[str, Any]], cfg: dict[str, Any], running: set[str], now: s
             else:
                 row(req)["cost_usd"] += c
                 row(req)["estimated"] = True
-        elif str(kind).startswith("codegraph_update") and e.get("cost_usd") is not None:
+        elif (str(kind).startswith("codegraph_update") or kind == "loop_usage") and e.get("cost_usd") is not None:
             row(req)["cost_usd"] += float(e["cost_usd"])
         if req in open_runs and kind in ("usage", "tool_use", "agent_start", "agent_stop"):
             open_runs[req]["last"] = e["ts"]

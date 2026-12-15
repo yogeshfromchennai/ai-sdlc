@@ -9,12 +9,17 @@ from pathlib import Path
 from typing import Any
 
 
-def _potpie(root: Path, *args: str, timeout: int = 30) -> dict[str, Any]:
+def _potpie(root: Path, *args: str, timeout: float = 30, env: dict[str, str] | None = None) -> dict[str, Any]:
     exe = shutil.which("potpie")
     if not exe:
         raise RuntimeError("Potpie is not installed or not on PATH for the dashboard (run setup-potpie.ps1)")
+    if env is not None and Path(exe).suffix.lower() in (".bat", ".cmd", ".ps1"):
+        raise RuntimeError("Potpie requires a native executable for isolated calls")
     r = subprocess.run([exe, "--json", *args], cwd=root, capture_output=True, text=True, timeout=timeout,
-                       env={**os.environ, "PYTHONUTF8": "1", "NO_COLOR": "1"}, stdin=subprocess.DEVNULL)
+                       env=env if env is not None else {**os.environ, "PYTHONUTF8": "1", "NO_COLOR": "1"},
+                       stdin=subprocess.DEVNULL)
+    if env is not None and r.returncode:
+        raise RuntimeError("Potpie lookup failed")
     text = (r.stdout or "").strip()
     try:
         return json.loads(text[text.index("{"):]) if "{" in text else {}

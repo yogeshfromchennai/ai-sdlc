@@ -106,6 +106,18 @@ Generated-By: sdlc-orchestrator"`. Run the test command; if it passes, `sdlc tas
 
 **When Development is sent back after the PR is open** (people commented on GitHub and used "Send back & run agents"): skip to step 14 with the gate feedback added to the responder's prompt.
 
+#### When `sdlc next` shows `autonomous_loop: true`
+Only then (it is off by default), the `sdlc loop` controller replaces steps 3-7: it writes, checks, reviews and merges one task at a time. Do steps 1 and 2 first, as usual.
+1. Run `sdlc loop <REQ>` on the clean `sdlc/<REQ>` branch, with the shell tool's timeout set to `autonomous_loop_timeout_ms` from `sdlc next`. If the tool does not allow that long, run it in the background and wait for it to finish. Never start a second one while one is running, and do not dispatch coders or reviewers for the tasks it handles.
+2. Act on the `action` it prints:
+   - `specialist_task` → the plan gives this task files the loop never edits (docs, tests, build files). Do steps 3-7 for **that task only**, commit its review file, then run the loop again.
+   - `handoff` → every task is done. Continue with step 8 if its `next` says so, otherwise step 9, and commit the evidence files it wrote with the docs. It is not a gate approval.
+   - `human_needed`, or any error → stop and report the reason. The controller already recorded the event. Do not fall back to steps 3-7, reset limits or delete its checkpoint.
+3. Fix tasks from `sdlc fix` go through the loop too. Commit the evidence files first: it needs a clean branch.
+4. After each `sdlc pr`, run `sdlc loop <REQ> --pr-feedback`. `waiting` → stop until CI finishes. `ci_findings` → read the failing checks, add one fix task per in-scope failure, run the loop, then push again. `review_feedback` → continue with step 14.
+
+Never set `SDLC_LOOP_TRUSTED_CHECKS` yourself: a person decides that. QA keeps its normal path.
+
 ### qa
 Testing is independent of Development: the testers work from the requirements, not the code. Stay on `sdlc/<REQ>`. `sdlc start` created the reports in `docs/qa/<REQ>/`.
 1. **Group 0, in one message:** `qa-functional-tester`, `qa-security-tester`, `qa-exploratory-tester`, `qa-uat-tester`, and `qa-ui-tester` when `steps` lists it (only items with a user interface). Give each its **own port** (8101, 8102, 8103, 8104, 8106; a frontend uses the port + 100): each tester runs `sdlc env up <its name> --port <port>` for its own copy with its own data, and `sdlc env down` at the end. After the group, `sdlc env list` must be empty; `sdlc env down` anything left. Description `<REQ> <kind> testing`.
