@@ -5,10 +5,10 @@ disable-model-invocation: true
 allowed-tools: Bash(sdlc approve:*)
 ---
 
-Approval recorded by the developer:
-
 !`sdlc approve $ARGUMENTS 2>&1`
 
-A slash command runs without a terminal, so the engine does not act on it directly: it files a request that only a person can confirm. If the output above says the request is waiting, tell the developer to click **Confirm** under "Waiting for you" in the dashboard, or run `sdlc confirm <id>` (or the same `sdlc` command) in their own terminal, where they type the work item id to confirm.
+Report one line from this result only. Never rerun or confirm.
 
-Tell the developer the result above in one line. If it succeeded and the next stage has agents, say they can continue with `/sdlc-run <REQ>`. If it failed, explain why from the message (for example the item is not waiting at a gate) and show `sdlc status <REQ>`. Do not run `sdlc approve` yourself.
+- Pending: **not approved**. Only the developer can click **Confirm** under **Waiting for you** or run `sdlc confirm <id>` in their terminal and type the REQ. Use the returned request ID.
+- Approved: name the next stage; suggest `/sdlc-run <REQ>` if automated.
+- Error: give the reason and suggest `sdlc status <REQ>`.
