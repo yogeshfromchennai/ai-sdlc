@@ -13,6 +13,31 @@
     "version": {
       "const": 1
     },
+    "autonomous_loop": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "engine": {
+          "type": "object",
+          "propertyNames": {"enum": ["primary", "reviewer"]},
+          "additionalProperties": {"enum": ["copilot", "claude", "codex", "gemini", "generic"]}
+        },
+        "files": {
+          "type": "object",
+          "propertyNames": {"pattern": "^REQ-[0-9]+/(T[0-9]+|fix)$"},
+          "additionalProperties": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^max_(attempts|iterations|replans|identical_failures|pr_rounds|tokens)$": {"type": "integer", "minimum": 1},
+            "^(timeout_seconds|max_(run_minutes|task_minutes|cost_usd|credits))$": {"type": "number", "exclusiveMinimum": 0}
+          }
+        }
+      }
+    },
     "project": {
       "type": "object",
       "required": [
