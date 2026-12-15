@@ -323,3 +323,191 @@ def test_tdd_requires_exact_item_and_subject_on_the_work_branch(repo):
     cfg["stages"]["development"]["tdd"] = False
     assert "exact work-item branch" in autonomous.run(repo, cfg, REQ)["reason"]
     assert not (repo.parent / "calls").exists()
+
+
+def make_loop(repo, **development):
+    cfg = config.load(repo)
+    cfg["autonomous_loop"]["files"] = {}
+    cfg["stages"]["development"].update(development)
+    return autonomous.Loop(repo, cfg, REQ, repo.parent / "scope.json")
+
+
+def add(repo, *paths):
+    for p in paths:
+        (repo / p).parent.mkdir(parents=True, exist_ok=True)
+        (repo / p).write_text("x = 1\n")
+    git(repo, "add", "--", *paths)
+
+
+def scope_of(loop, files, area="backend", others=()):
+    loop.task = "T1"
+    loop.memory["tasks"]["T1"] = {"expires": loop.memory["expires"]}
+    task = {"id": "T1", "files": files, "area": area}
+    return loop.scope(task, {"tasks": [task, *({"id": f"T{n}", "files": f} for n, f in enumerate(others, 2))]})
+
+
+def test_scope_comes_from_the_plan(repo):
+    loop = make_loop(repo, tdd=True)
+    add(repo, "svc/src/main/A.java", "svc/src/main/user/Credentials.java", "svc/src/test/ATest.java")
+    got = scope_of(loop, ["svc/src/main/A.java", "svc/src/main/user/", "svc/src/test/"])
+    assert got["files"] == ["svc/src/main/A.java", "svc/src/main/user/Credentials.java"]
+    assert got["folders"] == ["svc/src/main/user"] and got["tests"] == ["svc/src/test"]
+    assert loop.tests(got["tests"]) == {"svc/src/test/ATest.java": "x = 1\n"}
+    for files in (["pom.xml", "svc/src/main/A.java"], ["svc/src/test/"], ["docs/runbook.md"], ["svc/.env.example"]):
+        assert scope_of(loop, files) is None  # for the specialists
+    assert scope_of(loop, [], "fix", [["svc/src/main/A.java", "pom.xml"], ["svc/src/test/"]])["files"] == [
+        "svc/src/main/A.java"]
+    for files in (["../outside.py"], ["C:/x.py"], ["/etc/x.py"], []):
+        with pytest.raises(loop_agents.Pause, match="scope"):
+            scope_of(loop, files)
+    assert scope_of(make_loop(repo, tdd=False), ["svc/src/main/A.java", "svc/src/test/"]) is None  # nobody wrote them
+
+
+@pytest.mark.parametrize("path,ok", [("pkg/new.py", True), ("pkg/test_new.py", False), ("pkg/../app.py", False),
+                                     ("pkg/.env", False), ("other/new.py", False), ("pkg/db.secret", False)])
+def test_new_files_only_inside_an_approved_folder(repo, monkeypatch, path, ok):
+    loop = make_loop(repo)
+    ctx = {"files": {}, "new_files_allowed_under": ["pkg"], "acceptance": ["AC-1"], "attempt": 1}
+    loop.task = "T1"
+    loop.memory["tasks"]["T1"] = {"expires": loop.memory["expires"]}
+    monkeypatch.setattr(loop, "ask", lambda role, payload: {"files": {path: "VALUE = 1\n"}})
+    monkeypatch.setattr(loop, "check", lambda wt: {"results": [{"name": "test", "command": "t", "status": "failed",
+                                                              "output": "AssertionError"}]})
+    if ok:
+        assert loop.proposal({}, {}, ctx, git(repo, "rev-parse", "HEAD"))[1]["kind"] == "test"
+    else:
+        with pytest.raises(loop_agents.Pause, match="out-of-scope"):
+            loop.proposal({}, {}, ctx, git(repo, "rev-parse", "HEAD"))
+
+
+def test_specialists_take_a_task_the_loop_cannot_edit_then_it_hands_off(repo, capsys):
+    cfg = config.load(repo)
+    cfg["autonomous_loop"]["files"] = {}
+    item = state.load(repo, REQ)
+    path = repo / ".sdlc/state/REQ-001.json"
+    item["tasks"][0]["files"] = ["pyproject.toml"]
+    path.write_text(json.dumps(item))
+    git(repo, "add", "-f", "--", str(path))
+    if git(repo, "status", "--porcelain"):
+        git(repo, "commit", "-qm", "REQ-001: plan")
+    reply = autonomous.run(repo, cfg, REQ)
+    assert reply["action"] == "specialist_task" and reply["task"] == "T1"
+    assert state.load(repo, REQ)["tasks"][0]["attempts"] == 0 and not (repo.parent / "calls").exists()
+    for step in ("start", "review", "done"):
+        state.update_task(repo, REQ, cfg, "T1", step)
+    if git(repo, "status", "--porcelain"):
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "REQ-001: specialist task")
+    reply = autonomous.run(repo, cfg, REQ)
+    assert reply["action"] == "handoff" and "sdlc check" in reply["next"]
+
+
+def test_secret_filter_reads_login_code_but_stops_real_secrets():
+    for text in ("String token = jwtService.issue(user);", "Authorization: Bearer <token>", "token: the signed JWT",
+                 "private final String password;", "refresh_token=rotated on every use", 'secret = "${JWT_SECRET}"',
+                 "POST /login returns {token: string, expiresIn: 900}"):
+        assert not autonomous._sensitive(text), text
+    fake = "q8Zr2Lk9Vx4Tn7Bw1Yc6"
+    for text in (f"token = {fake}", f"password: '{fake}'", f"Authorization: Bearer {fake}", f"redis://app:{fake}@db:6379",
+                 "-----BEGIN PRIVATE KEY-----", f"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.{fake}"):
+        assert autonomous._sensitive(text), text
+
+
+def test_checks_allow_a_production_build_but_not_a_deployment(repo, monkeypatch):
+    loop = make_loop(repo)
+    loop.cfg["stack"]["commands"] = {"test": "x"}
+    monkeypatch.setattr(autonomous, "execute", lambda *a, **k: (0, ""))
+    for cmd, ok in (("npx ng build --configuration production", True), ("npm run deploy", False), ("x --prod", False),
+                    ("x && y", False), ("helm upgrade production", False)):
+        loop.cfg["stack"]["commands"]["test"] = cmd
+        if ok:
+            assert loop.check(repo)["results"][0]["status"] == "passed"
+        else:
+            with pytest.raises(loop_agents.Pause):
+                loop.check(repo)
+
+
+def test_dependencies_are_installed_in_the_fresh_checkout(repo):
+    (repo / "install.py").write_text("open('installed', 'w').close(); open('app.py', 'a').write('# touched')\n")
+    (repo / "check.py").write_text("import os\nfrom app import VALUE\nassert VALUE > 0 and os.path.exists('installed')\n")
+    (repo / ".gitignore").open("a").write("\ninstalled\n")
+    cfg = config.load(repo)
+    cfg["stack"]["commands"]["install"] = "python -B install.py"
+    config.write(repo, cfg)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "REQ-001: install step")
+    assert main(["loop", REQ]) == 0
+    assert git(repo, "show", "HEAD:app.py") == "VALUE = 1" and not (repo / "installed").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe")
+def test_windows_scripts_run_for_checks_only_and_are_stopped_with_their_children(tmp_path):
+    import time
+
+    (tmp_path / "wrap.cmd").write_text("@echo off\r\necho got %1\r\n")
+    argv = loop_agents.split_command(r'.\wrap.cmd "a b"')
+    assert argv == [r".\wrap.cmd", "a b"]
+    code, out = loop_agents.execute(argv, tmp_path, loop_agents.tool_env(), 20, scripts=True)
+    assert code == 0 and "a b" in out
+    with pytest.raises(loop_agents.Pause, match="native"):
+        loop_agents.execute(argv, tmp_path, loop_agents.tool_env(), 20)
+    with pytest.raises(loop_agents.Pause, match="shell characters"):
+        loop_agents.execute([r".\wrap.cmd", "a&calc"], tmp_path, loop_agents.tool_env(), 20, scripts=True)
+    (tmp_path / "child.py").write_text("import time\nwhile True:\n open('beat','a').write('.')\n time.sleep(.1)\n")
+    (tmp_path / "slow.cmd").write_text(f'@"{sys.executable}" child.py\r\n')
+    with pytest.raises(loop_agents.Pause, match="timeout"):
+        loop_agents.execute([r".\slow.cmd"], tmp_path, loop_agents.tool_env(), 3, scripts=True)
+    size = (tmp_path / "beat").stat().st_size
+    time.sleep(1)
+    assert size and (tmp_path / "beat").stat().st_size == size
+
+
+def test_claude_uses_the_login_without_a_key_and_an_isolated_home_with_one(monkeypatch):
+    seen = {}
+
+    def fake(argv, cwd, env, timeout, data):
+        seen.update(argv=argv, env=env, cwd=str(cwd))
+        return 0, json.dumps({"result": '```json\n{"files": {}}\n```', "total_cost_usd": 0.02})
+
+    monkeypatch.setattr(loop_agents, "execute", fake)
+    monkeypatch.setenv("USERPROFILE", "real-home")
+    monkeypatch.delenv("SDLC_RUN_AUTH", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert loop_agents.invoke("claude", {}, 5, None, "sonnet") == ({"files": {}}, {"cost_usd": 0.02})
+    assert seen["env"]["USERPROFILE"] == "real-home" and "--safe-mode" in seen["argv"]
+    assert seen["argv"][seen["argv"].index("--tools") + 1] == "" and "sonnet" in seen["argv"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture")
+    loop_agents.invoke("claude", {}, 5, None)
+    assert seen["env"]["USERPROFILE"] == seen["cwd"] and seen["env"]["ANTHROPIC_API_KEY"] == "fixture"
+    monkeypatch.setenv("SDLC_RUN_AUTH", "login")
+    loop_agents.invoke("claude", {}, 5, None)
+    assert "ANTHROPIC_API_KEY" not in seen["env"] and seen["env"]["USERPROFILE"] == "real-home"
+
+
+def test_potpie_gets_its_own_settings(repo, monkeypatch):
+    monkeypatch.setenv("CONTEXT_ENGINE_NEO4J_URI", "bolt://fixture")
+    seen = {}
+    monkeypatch.setattr(autonomous.codegraph, "_potpie", lambda *a, timeout, env: seen.update(env) or {"ok": 1})
+    cfg = config.load(repo)
+    cfg["integrations"]["code_graph"] = {"tool": "potpie"}
+    assert autonomous.run(repo, cfg, REQ)["action"] == "handoff"
+    assert seen["CONTEXT_ENGINE_NEO4J_URI"] == "bolt://fixture" and "UNRELATED_SECRET" not in seen
+
+
+def test_loop_cost_counts_for_the_item_and_next_says_how_long_it_may_run(repo):
+    from agentic_sdlc import effort, events
+
+    assert main(["loop", REQ]) == 0
+    cfg = config.load(repo)
+    assert effort.ai(events.read(repo), cfg, set(), events.now())[REQ]["cost_usd"] == 0.02
+    cfg["autonomous_loop"]["limits"] = {"max_run_minutes": 10}
+    nxt = state.next_action(repo, cfg, REQ)
+    assert nxt["action"] != "run_stage" or nxt["autonomous_loop_timeout_ms"] == 900_000
+
+
+def test_long_check_output_keeps_its_end_but_a_provider_may_not_flood(tmp_path):
+    argv = [sys.executable, "-c", "print('x' * 3_000_000); print('the failure')"]
+    _, out = loop_agents.execute(argv, tmp_path, loop_agents.tool_env(), 30, diagnostics=True)
+    assert len(out) <= 2_000_000 and out.rstrip().endswith("the failure")
+    with pytest.raises(loop_agents.Pause, match="excessive"):
+        loop_agents.execute(argv, tmp_path, loop_agents.tool_env(), 30)

@@ -10,4 +10,4 @@ Recent activity:
 
 !`sdlc log $ARGUMENTS -n 15 2>&1`
 
-Show the board and activity verbatim in a code block. Add up to three lines prioritizing gates, blockers and next action (`/sdlc-approve`, `/sdlc-reject`, `/sdlc-run`). Report errors; missing config: `/sdlc-init`. Don't repeat calls or act.
+Show the board above to the developer as-is in a code block. Then add at most three lines: what needs their attention first (gates waiting, blocked tasks) and the command to act on it (`/sdlc-approve`, `/sdlc-reject`, `/sdlc-run`). If the output says no config was found, tell them to run `/sdlc-init`.

@@ -116,6 +116,18 @@ def commit_messages(root: Path, req: str, *, remaining: Callable[[], float] | No
     return [dict(zip(("sha", "subject"), line.split("\t", 1))) for line in out.splitlines() if "\t" in line]
 
 
+def find_secret(line: str, is_test: bool = False) -> str | None:
+    """The kind of secret a line contains, if any. Placeholders and plain words are not secrets."""
+    for kind, pattern in SECRET_PATTERNS:
+        m = pattern.search(line)
+        if not m or PLACEHOLDER.search(value := m.group(m.lastindex or 0)):
+            continue
+        if kind == GENERIC and (is_test or WORDS.fullmatch(value)):
+            continue
+        return kind
+    return None
+
+
 def scan_secrets(root: Path, files: list[str]) -> list[dict[str, Any]]:
     findings = []
     for rel in files:
@@ -128,14 +140,8 @@ def scan_secrets(root: Path, files: list[str]) -> list[dict[str, Any]]:
             continue  # binary
         is_test = bool(TEST_PATH.search(rel))
         for n, line in enumerate(lines, 1):
-            for kind, pattern in SECRET_PATTERNS:
-                m = pattern.search(line)
-                if not m or PLACEHOLDER.search(value := m.group(m.lastindex or 0)):
-                    continue
-                if kind == GENERIC and (is_test or WORDS.fullmatch(value)):
-                    continue
+            if kind := find_secret(line, is_test):
                 findings.append({"file": rel, "line": n, "kind": kind})
-                break
     return findings
 
 

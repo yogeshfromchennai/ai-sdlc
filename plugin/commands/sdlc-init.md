@@ -3,59 +3,95 @@ description: Set up Agentic SDLC in this repo — scan the code, interview the d
 argument-hint: "[path]"
 ---
 
-Resolve `$ARGUMENTS` (default current directory) as one quoted repo path. Work there throughout. Run each command separately.
+Set up Agentic SDLC for the repo at `$ARGUMENTS` (default: the current directory).
 
-## Detect once
+## 1. Check prerequisites
+- Run `sdlc --help`. If the command is not found, stop and tell the developer to install the engine once:
+  `uv tool install --editable "<path to agentic-sdlc>"` (the folder that contains `pyproject.toml`; this plugin lives in its `plugin/` subfolder: `${CLAUDE_PLUGIN_ROOT}/..`).
+- If `sdlc.config.yaml` already exists, say so and ask whether to update it (answers pre-filled from the current file) or stop.
 
-1. Run `sdlc --help`. If missing, stop and suggest `uv tool install --editable "<engine-root>"` (folder with `pyproject.toml`, normally `${CLAUDE_PLUGIN_ROOT}/..`).
-2. Existing `sdlc.config.yaml`? Ask **Update** or **Stop** before writing. Pre-fill from it; preserve unmodified settings including models and document format. Init rebuilds config, including default `work_types`. If customizations would be lost, stop and identify them.
-3. Run `sdlc detect --path "."`. Use its stack, components, commands, CI, git and standards. Read only relevant README, Makefile or CI sections for gaps. Don't execute discovered commands.
+## 2. Scan first
+Run `sdlc detect --path <path>`. It returns languages, frameworks, package manager, test tools, the commands it found (install/test/lint/typecheck/build), CI system, git status and whether this looks like `new` or `existing` code. Briefly check what it could not see (e.g. read `README`, `Makefile`, CI workflow files) to fill gaps. Only ask what you cannot detect.
 
-## Collect answers
+## 3. Interview
+Use the AskUserQuestion tool, at most 4 questions per call, in these rounds. Put the detected value as the first option marked "(Detected)" or a sensible default marked "(Recommended)". Skip any question whose answer is already certain from the scan.
 
-Use AskUserQuestion in batches of at most four. Skip settled facts; confirm choices, not guesses. Put the current or detected option first (Detected), otherwise the suggested default (Recommended). Allow custom commands. Build one JSON object using these keys; omit unanswered fields and empty commands, not explicit false values. Never store credentials.
+**Round 1 — Project**
+- Code type: new or existing (pre-select from `suggested_type`).
+- Compliance needs: none / SOC2 / HIPAA / GDPR / PCI (multi-select).
+- Stack confirmation: show the detected languages + framework; ask only if missing or ambiguous.
+- Max parallel coder agents: 2 / 3 (Recommended) / 4 / 6.
 
-**Project and tools**
+**Round 2 — Components and build commands** (only those not detected)
+- If `sdlc detect` returned `components` (e.g. `frontend/` and `backend/`), confirm them: name, folder, kind (frontend / backend / fullstack / other) and each one's commands. Put them under `components` in the answers; `stack.commands` then only needs repo-wide tools (secret scanner, SAST). Leave `components` out for a single-stack repo.
+- Test command, lint command, typecheck command. Offer the detected command or the usual one for the stack; the developer can type their own via "Other".
+- Run command (how to start the app locally; the integration verifier uses it), and optionally a `deploy_test` command that deploys to a DEV/QA environment.
+- Security checks run by `sdlc check` before Development can finish (every configured one must pass): dependency audit (`audit`), SAST (`sast`), secret scanner (`secrets`). Offer what `sdlc detect` found installed (e.g. gitleaks, semgrep, bandit, pip-audit, npm audit); a built-in secret scan always runs.
 
-- `project`: `name` (folder), `type` new/existing from `suggested_type`, `compliance` multi-select SOC2, HIPAA, GDPR, PCI or none (`[]`).
-- `stack`: `languages`, `framework` (resolve ambiguous `frameworks`), `package_manager`, `test_tools`, `commands`. Confirm detected components: `components.<name>` = `{"path":"backend","kind":"backend","commands":{"test":"pytest"}}`; kind frontend/backend/fullstack/other. Use repo-relative folders and per-component commands; keep repo-wide tools in `stack.commands`. Omit `components` for a single stack.
-- Command keys: `install`, `test`, `lint`, `typecheck`, `build`, `e2e` where relevant, local `run`, optional DEV/QA `deploy_test`, `coverage` (pytest-cov/Vitest/Jest). Offer detected dependency `audit`, `sast` and `secrets` scanners. Every configured check must pass `sdlc check`; built-in secret scanning stays on.
+**Round 3 — Gates and reviewers**
+- Who approves scope (requirements gate): developer only / PM + tech lead / tech lead.
+- Who approves design: developer / tech lead / tech lead + security.
+- Who approves the plan (planning gate: tasks, test plan, release plan): tech lead (Recommended) / developer / PM + tech lead.
+- Security review required when the change touches (multi-select): auth / PII / payments / public APIs.
+- TDD (dev-test-writer runs before coders): yes (Recommended) / no.
+- Test coverage: the coverage command (`sdlc detect` suggests one for pytest-cov, Vitest or Jest) and a minimum line coverage for `sdlc check` (`stages.development.coverage_min`): 80 (Recommended) / 70 / none.
 
-**Stages and gates**
+**Round 4 — Autonomy and stages**
+- Autonomy for Requirements, Design and Planning: L2 Propose (Recommended) / L1 Assist / L3 Auto with review.
+- Autonomy for Development: L2 (Recommended) / L3.
+- QA (automated: functional, integration, regression, security, exploratory and compatibility, UAT and performance testing by agents, then defect triage): on (Recommended) / off. Who signs off QA: qa-lead / tech lead / developer.
+- Environments: for dev and staging, the deploy command, the URL and smoke commands (agents deploy and check these); for production, the same fields, but **production is always deployed by a person**: Agentic SDLC only shows the steps and records the deploy. Leave out environments the project does not have yet. Put them under `environments` in the answers.
+- Which later stages to track manually in the pipeline now (multi-select): CI/CD, Release, Production, Monitoring. (Agents for these come in a later phase; unselected stages are disabled.)
+- AI tools the team uses: Claude Code only (Recommended for now) / Claude Code and GitHub Copilot. With Copilot, set `integrations.hosts: [claude, copilot]`: init then writes `.github/agents/`, `.github/prompts/`, `.vscode/mcp.json` and `AGENTS.md` so Copilot can run the same agents through the `sdlc mcp` server.
+- Pull requests: if `git remote -v` shows a GitHub remote and `gh auth status` succeeds, ask whether to open one PR per work item (agents push the work-item branch, review the PR and answer comments; people approve and merge): yes (Recommended) / no. Set `integrations.pull_requests`. PRs open as drafts and carry the `Agentic SDLC / QA` and `Agentic SDLC / Release` status checks; tell the developer that `sdlc github protect` (run by them in a terminal) makes GitHub block merging until both pass, and that private repositories need GitHub Pro, Team or Enterprise for it. Specs, state and the dashboard stay local either way; do not ask about Jira.
 
-For each `stages.<name>`, use `gate` arrays of role IDs (`+` means both), `enabled` booleans and `autonomy` strings. Requirements/design/planning each: L2 Propose recommended, L1 Assist or L3 Auto with review. Development: L2 recommended or L3.
+**Round 5 — Standards, skills and templates**
+`sdlc detect` returns `standards_found` (files in the repo that look like the team's own standards: CONTRIBUTING.md, style guides, `docs/*standards*`, Claude Code skills in `.claude/skills/`, Copilot or Cursor instructions) with a suggested use for each, and `standards_default` (Agentic SDLC's own: coding, testing, security, API, git, code review, documentation, UI).
+- First show the developer, in a short list, what Agentic SDLC provides by default (the 8 standards with one line each, plus the templates for specs, designs, plans, QA and release reports).
+- Then ask: "Do you have your own coding standards, skills or templates the agents should follow?"
+  - **Use what I found** (only when `standards_found` is not empty; list them with the standard each would replace) → map each file to a standard name in `standards` (e.g. `"coding": "CONTRIBUTING.md"`). A skill or file that does not replace one of the 8 becomes its own entry with the agents that should follow it: `"payments": {"path": ".claude/skills/payments/SKILL.md", "agents": ["dev-coder", "dev-code-reviewer"]}`.
+  - **I'll point you to them** → ask for the paths (files, a skills folder, or a templates folder) and map them the same way. A folder of templates named like Agentic SDLC's (`spec.md`, `design/README.md`, `qa/functional.md`, `standards/coding.md`, ...) goes in `"templates_from": "<folder>"`.
+  - **Use Agentic SDLC's defaults (Recommended when nothing was found)** → leave `standards` out.
+- Tell the developer that everything not replaced uses the defaults, written to `docs/standards/` and the template folders where they can edit them, and that the dashboard's **Library** tab (or `sdlc standards` / `sdlc templates`) shows all of them any time.
 
-| Stage | Choices |
-|---|---|
-| requirements | Scope: developer, pm + tech-lead, or tech-lead |
-| design | developer, tech-lead, or tech-lead + security. `security_review_on` multi-select auth, pii, payments, public APIs |
-| planning | Tasks, tests and release plan: tech-lead recommended, developer or pm + tech-lead |
-| development | peer; `parallel_coders` 2/3 (recommended)/4/6; `tdd` tests first yes recommended/no; `coverage_min` line % 80 recommended/70/none (omit); preserve configured `max_attempts` |
-| qa | On recommended/off; qa-lead, tech-lead or developer. Functional, integration, regression, security, exploratory, compatibility, UAT, UI where applicable, performance and defect triage |
-| cicd, release, production, monitoring | Multi-select; explicitly disable unselected stages. Manual CI/CD and monitoring; release readiness with release-manager; production by a person with on-call gate |
+## 4. Generate
+Build an answers JSON with this shape (omit what was not answered; defaults fill the rest):
 
-For each available `environments.dev`, `staging`, `production`, collect `deploy`, `url`, `smoke` (command array), and rollback if known. Agents may deploy only to dev/staging. Production instructions are for people only; never set production `agent_ok`.
+```json
+{
+  "project": {"name": "<repo folder name>", "type": "new|existing", "compliance": []},
+  "stack": {"languages": [], "framework": null, "package_manager": null, "test_tools": [],
+            "commands": {"install": "", "test": "", "lint": "", "typecheck": "", "build": "", "run": "",
+                         "audit": "", "sast": "", "secrets": ""}},
+  "components": {"backend": {"path": "backend", "kind": "backend", "commands": {"test": "", "lint": "", "run": ""}},
+                 "frontend": {"path": "frontend", "kind": "frontend",
+                              "commands": {"test": "", "lint": "", "build": "", "e2e": "", "run": ""}}},
+  "integrations": {"tracker": "local", "vcs": "git", "ci": null},
+  "standards": {"coding": "CONTRIBUTING.md"},
+  "templates_from": "path/to/our-templates",
+  "stages": {
+    "requirements": {"autonomy": "L2", "gate": ["pm", "tech-lead"]},
+    "design": {"autonomy": "L2", "gate": ["tech-lead"], "security_review_on": ["auth", "pii"]},
+    "planning": {"autonomy": "L2", "gate": ["tech-lead"]},
+    "development": {"autonomy": "L2", "gate": ["peer"], "parallel_coders": 3, "tdd": true, "max_attempts": 3},
+    "cicd": {"enabled": false}, "qa": {"enabled": false}, "release": {"enabled": false},
+    "production": {"enabled": false}, "monitoring": {"enabled": false}
+  }
+}
+```
+Use role names for gates (`developer`, `pm`, `tech-lead`, `security`, `peer`, `qa-lead`, `release-manager`, `on-call`). Leave out empty command strings.
 
-**Integrations**
+Write it to `.sdlc/init-answers.json` (create `.sdlc/` if needed) and run:
+`sdlc init --path <path> --answers .sdlc/init-answers.json`
 
-Start `integrations` with `tracker: local`, `vcs: git`, detected `ci`. Specs, state and dashboard stay local; don't ask about Jira.
+## 5. Make sure git is ready
+Development uses branches and worktrees, so the repo needs git with at least one commit:
+- No `.git` → ask before running `git init`.
+- No commits yet → ask before making an initial commit of the generated files.
 
-- `hosts`: `["claude"]` recommended or `["claude","copilot"]`. Copilot adds `.github/agents/`, `.github/prompts/`, `.vscode/mcp.json` and `AGENTS.md` for `sdlc mcp`.
-- Preserve existing `autonomous_loop` on update. Leave it disabled unless a developer explicitly opts in after reviewing `docs/autonomous-loop.md`; never set runtime trust or credentials.
-- Only with a GitHub remote (`git remote -v`) and successful `gh auth status`, offer `pull_requests`: one draft PR per REQ (recommended) or off. Agents push the item branch, review and reply; people approve and merge. Explain that a person can run `sdlc github protect` in a terminal to require **Agentic SDLC / QA** and **Agentic SDLC / Release**; private repos need GitHub Pro, Team or Enterprise.
-
-**Standards, skills and templates**
-
-Show `standards_default` one line each (coding, testing, security, api, git, code-review, documentation, ui) and the spec, design, plan, QA and release templates. Ask which to use:
-
-- Found files (only if `standards_found`): list proposed replacements. Map approved ones in `standards`, e.g. `"coding":"CONTRIBUTING.md"`. For extra skills use a new key, e.g. `"payments":{"path":".claude/skills/payments/SKILL.md","agents":["dev-coder","dev-code-reviewer"]}`.
-- Developer paths: verify files or expand a skills folder and map as above. For a matching template tree (`spec.md`, `design/README.md`, `qa/functional.md`, `standards/coding.md`), set top-level `templates_from` to its folder. Confirm replacements before import.
-- Defaults (recommended when none found): omit overrides. Unreplaced defaults remain editable.
-
-## Generate and report
-
-Write the answers to `.sdlc/init-answers.json` (create `.sdlc/` if needed). Run `sdlc init --path "." --answers .sdlc/init-answers.json` once. On any error report the cause and partial changes; don't retry blindly.
-
-For Git development, ask before `git init` if missing; separately ask before a first commit if no HEAD. Stage only reviewed generated files by explicit path, never unrelated changes or runtime data. Report any outstanding prerequisite.
-
-Summarize returned `config` and `generated`, enabled stages and gates, custom vs default standards/templates. Recommend reviewing `sdlc.config.yaml`, `## Agentic SDLC` in `CLAUDE.md`, permissions and `docs/standards/`. Browse Library or `sdlc standards` / `sdlc templates`. Next: `/sdlc-new "<title>"`, `/sdlc-run <REQ>`; `/sdlc-status` anytime.
+## 6. Report
+Show a short summary: the config path, the generated files list from the init output, the stages enabled with their gates, and next steps:
+- Review `sdlc.config.yaml` and the `## Agentic SDLC` section in `CLAUDE.md`.
+- Which standards and templates are the team's own and which are Agentic SDLC's defaults (`sdlc standards`); review or edit them any time in `docs/standards/` or the dashboard's Library tab.
+- `/sdlc-new "<title>"` to create the first work item, then `/sdlc-run <REQ>`.
+- `/sdlc-status` any time to see the pipeline.

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -28,6 +29,9 @@ AUTH = {"copilot": ("COPILOT_GITHUB_TOKEN",), "claude": ("ANTHROPIC_API_KEY",),
 DEFAULTS = {"max_attempts": 3, "max_iterations": 12, "max_run_minutes": 90, "max_task_minutes": 20,
             "timeout_seconds": 300, "max_replans": 1, "max_identical_failures": 2,
             "max_pr_rounds": 2, "max_tokens": None, "max_cost_usd": None, "max_credits": None}
+
+
+MAX_OUTPUT = 2_000_000
 
 
 class Pause(Exception):
@@ -63,12 +67,55 @@ def clean_env(*allow: str) -> dict[str, str]:
             "PYTHONUTF8": "1", "NO_COLOR": "1", "GIT_TERMINAL_PROMPT": "0", "CI": "true"}
 
 
+def tool_env() -> dict[str, str]:
+    """For the project's own checks: build tools also need to find their caches and settings (Maven, npm, NuGet).
+    Still only named variables, so tokens in the launcher's environment are not passed on."""
+    return clean_env("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "COMSPEC", "SYSTEMDRIVE",
+                     "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+                     "OS", "M2_HOME", "MAVEN_HOME", "MAVEN_USER_HOME", "GRADLE_USER_HOME")
+
+
+def split_command(cmd: str) -> list[str]:
+    """A configured command as arguments. On Windows a backslash is a path separator, not an escape."""
+    try:
+        if os.name != "nt":
+            return shlex.split(cmd)
+        return [a.replace('"', "") for a in shlex.split(cmd, posix=False)]
+    except ValueError:
+        raise Pause("infrastructure: malformed check command") from None
+
+
+def _program(name: str, cwd: Path, env: dict) -> str | None:
+    """A path (./mvnw, .\\mvnw.cmd) is relative to the folder the command runs in; a bare name comes from PATH."""
+    if "/" in name or (os.name == "nt" and "\\" in name):
+        return shutil.which(str((cwd / name).resolve()))
+    return shutil.which(name, path=env.get("PATH", ""))
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    """The process and everything it started: mvnw.cmd and npm.cmd do the work in child processes."""
+    if os.name == "nt":
+        subprocess.run([str(Path(os.environ.get("SYSTEMROOT", "C:/Windows")) / "System32" / "taskkill.exe"),
+                        "/F", "/T", "/PID", str(proc.pid)], capture_output=True, stdin=subprocess.DEVNULL, check=False)
+        proc.kill()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def execute(argv: list[str], cwd: Path, env: dict, timeout: float, data: str = "", *,
-            diagnostics: bool = False) -> tuple[int, str]:
-    """No shell, prompt arguments, interactive input, stderr logging or unbounded memory capture."""
-    exe = shutil.which(argv[0], path=env.get("PATH", ""))
-    if not exe or Path(exe).suffix.lower() in (".cmd", ".bat", ".ps1"):
+            diagnostics: bool = False, scripts: bool = False) -> tuple[int, str]:
+    """No prompt arguments, interactive input, stderr logging or unbounded memory capture. No shell either, except
+    that Windows runs a .cmd/.bat through cmd.exe: only with `scripts` (the project's configured checks, such as
+    mvnw.cmd and npm, never a provider), and never with characters cmd.exe would interpret."""
+    exe = _program(argv[0], cwd, env)
+    script = bool(exe) and Path(exe).suffix.lower() in (".cmd", ".bat")
+    if not exe or Path(exe).suffix.lower() == ".ps1" or (script and not scripts):
         raise Pause("infrastructure: native executable unavailable; check PATH or provider prefix")
+    if script and any(re.search(r'["%^&|<>!\r\n]', a) for a in argv[1:]):
+        raise Pause("infrastructure: a check that runs a .cmd may not use shell characters in its arguments")
     with tempfile.TemporaryFile() as out:
         with subprocess.Popen([str(Path(exe).resolve()), *argv[1:]], cwd=cwd, env=env, stdin=subprocess.PIPE,
                               stdout=out, stderr=out if diagnostics else subprocess.DEVNULL,
@@ -76,18 +123,13 @@ def execute(argv: list[str], cwd: Path, env: dict, timeout: float, data: str = "
             try:
                 proc.communicate(data.encode(), timeout=timeout)
             except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-                if os.name == "nt":
-                    proc.kill()
-                else:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                _kill(proc)
                 proc.wait()
                 raise Pause("interrupted" if isinstance(exc, KeyboardInterrupt) else "infrastructure: timeout") from None
-        if out.tell() > 2_000_000:
+        size = out.seek(0, os.SEEK_END)
+        if size > MAX_OUTPUT and not diagnostics:
             raise Pause("infrastructure: excessive command output")
-        out.seek(0)
+        out.seek(max(0, size - MAX_OUTPUT))  # a check's log may be long (Maven, Spring): its end says what failed
         return proc.returncode, out.read().decode("utf-8", "replace")
 
 
@@ -96,7 +138,8 @@ def _prefix(engine: str) -> list[str]:
     if key not in os.environ:
         if engine == "generic":
             raise Pause("infrastructure: set SDLC_LOOP_GENERIC_ARGV to a trusted JSON argv")
-        return ENGINES[engine]
+        program = os.environ.get("SDLC_CLAUDE_BIN") if engine == "claude" else None  # as the dashboard's runs
+        return [program, *ENGINES[engine][1:]] if program else ENGINES[engine]
     try:
         prefix = json.loads(os.environ[key])
     except ValueError:
@@ -110,18 +153,29 @@ def _prefix(engine: str) -> list[str]:
     return [*prefix, *ENGINES[engine][1:]]
 
 
+def _claude_login() -> bool:
+    """Use the claude.ai login of `claude` instead of an API key: no key is set, or the user asked for the login."""
+    return not os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("SDLC_RUN_AUTH") == "login"
+
+
+def _answer(text: str) -> dict:
+    """The JSON object a model replied with, also when it wrapped it in a code fence."""
+    m = re.fullmatch(r"\s*```(?:json)?\s*\n(.*)\n\s*```\s*", text, re.DOTALL)
+    return json.loads(m.group(1) if m else text)
+
+
 def _unpack(engine: str, text: str, folder: Path) -> tuple[dict, dict]:
     if engine == "copilot":
         usage = folder / "usage.json"
         meta = json.loads(usage.read_text(encoding="utf-8")) if usage.is_file() and usage.stat().st_size < 100000 else {}
-        return json.loads(text), meta
+        return _answer(text), meta
     if engine == "codex":
         stream = [json.loads(line) for line in text.splitlines() if line.strip()]
         if stream[-1]["type"] != "turn.completed":
             raise ValueError("unfinished")
         messages = [x["item"]["text"] for x in stream if x["type"] == "item.completed"
                     and x["item"]["type"] == "agent_message"]
-        return json.loads(messages[-1]), stream[-1].get("usage", {})
+        return _answer(messages[-1]), stream[-1].get("usage", {})
     envelope = json.loads(text)
     if engine == "generic":
         return envelope["result"], envelope.get("usage", {})
@@ -130,8 +184,8 @@ def _unpack(engine: str, text: str, folder: Path) -> tuple[dict, dict]:
     if engine == "gemini":
         models = envelope.get("stats", {}).get("models", {})
         totals = [m["tokens"]["total"] for m in models.values()] if models else []
-        return json.loads(envelope["response"]), {"tokens": sum(totals)} if totals else {}
-    return json.loads(envelope["result"]), {**envelope.get("usage", {}), "cost_usd": envelope.get("total_cost_usd")}
+        return _answer(envelope["response"]), {"tokens": sum(totals)} if totals else {}
+    return _answer(envelope["result"]), {**envelope.get("usage", {}), "cost_usd": envelope.get("total_cost_usd")}
 
 
 def _metrics(raw: dict) -> dict:
@@ -145,16 +199,25 @@ def _metrics(raw: dict) -> dict:
             if type(v) in (float, int) and math.isfinite(v) and v >= 0 and (k != "tokens" or type(v) is int)}
 
 
-def invoke(engine: str, payload: dict, timeout: float, credits: float | None) -> tuple[dict, dict]:
+def invoke(engine: str, payload: dict, timeout: float, credits: float | None,
+           model: str | None = None) -> tuple[dict, dict]:
     argv = _prefix(engine)
+    if engine == "claude" and model:
+        argv = [*argv, "--model", model]
     if engine == "copilot" and credits is not None:
         argv = [*argv, "--max-ai-credits", str(credits)]
     with tempfile.TemporaryDirectory(prefix="sdlc-agent-") as tmp:
         env = {**clean_env(*AUTH[engine]), "HOME": tmp, "USERPROFILE": tmp, "APPDATA": tmp,
                "LOCALAPPDATA": tmp, "XDG_CONFIG_HOME": tmp, "TMP": tmp, "TEMP": tmp}
+        if engine == "claude" and _claude_login():
+            # The login lives in the user's own profile, so claude must see it. Safe mode and no setting sources
+            # keep the rest of that profile out: no CLAUDE.md, hooks, plugins, skills or MCP servers.
+            argv = [*argv, "--safe-mode", "--setting-sources", ""]
+            env = {**clean_env("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "USER", "LOGNAME",
+                               "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), "TMP": tmp, "TEMP": tmp}
         code, text = execute(argv, Path(tmp), env, timeout, json.dumps(payload, ensure_ascii=False))
         if code:
-            raise Pause("infrastructure: provider failed; check authentication and CLI version")
+            raise Pause("infrastructure: provider failed; check authentication, usage limit and CLI version")
         try:
             body, usage = _unpack(engine, text, Path(tmp))
             if not isinstance(body, dict) or not isinstance(usage, dict):

@@ -5,14 +5,21 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
 from . import checks, codegraph, config, events, gitops, release, standards, state
-from .loop_agents import DEFAULTS, Pause, clean_env, execute, invoke
+from .loop_agents import (
+    DEFAULTS,
+    Pause,
+    clean_env,
+    execute,
+    invoke,
+    split_command,
+    tool_env,
+)
 from .paths import plugin_dir
 
 MAX_CONTEXT = 96_000
@@ -21,21 +28,55 @@ PROTECTED = re.compile(
     r"(?i)(^|/)(docs|specs|tests?|__tests__|plugin|hooks|node_modules|vendor|dist|target|build|"
     r"sdlc\.config\.yaml|agents\.md|claude\.md|makefile|jenkinsfile|dockerfile|package\.json|"
     r"pyproject\.toml|pom\.xml|requirements.*\.txt|.*\.gradle|.*\.(pem|key|pfx|env|lock)|"
-    r".*(?:password|credential|secret).*|test_.*|.*(?:test|spec)\.\w+)($|/)")
+    r"test_.*|.*(?:test|spec)\.\w+)($|/)")
+SECRET_NAME = re.compile(r"(?i)password|credential|secret")
+SOURCE = {".java", ".kt", ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".cs", ".rb", ".rs", ".html", ".css", ".scss"}
+TESTS = re.compile(r"(?i)(^|/)(tests?|__tests__|specs)($|/)|(^|/)test_[^/]*$|(test|spec)\.\w+$")
+MAX_FILES = 24
+MAX_TESTS = 40_000  # characters of test code shown to the coder, read-only
+# A value that looks generated: `token = jwt.issue(user)` is ordinary code, `token: 9f3kQ81...` is not.
+KEYED = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|bearer)[\"']?\s*[:=]?\s*[\"']?([A-Za-z0-9+/_=~-]{16,})")
+JWT = re.compile(r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+")
+URL_LOGIN = re.compile(r"://[^\s/:@]+:([^\s/@]{6,})@")
+# The build mode of a bundler (`ng build --configuration production`) is not a deployment.
+BUILD_MODE = re.compile(r"--(?:configuration|mode|env)[= ](?:prod|production)\b")
 
 
 def _digest(data: object) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def _sensitive(text: str) -> bool:
-    return any(rx.search(text) for _, rx in checks.SECRET_PATTERNS) or bool(
-        re.search(r"(?i)(?:bearer\s+\S+|(?:password|api[_-]?key|secret|token)\s*[:=]\s*\S+)", text))
+def _protected(rel: str) -> bool:
+    """Files the loop never edits. Source code named after a secret (Credentials.java) is still source code."""
+    folder, _, name = rel.rpartition("/")
+    return bool(PROTECTED.search(rel) or SECRET_NAME.search(folder)
+                or (SECRET_NAME.search(name) and Path(name).suffix.lower() not in SOURCE))
 
 
-def _safe_text(text: str) -> str:
-    if _sensitive(text):
-        raise Pause("context: potentially sensitive content; inspect the scoped files locally")
+def _plain(rel: object) -> bool:
+    return (isinstance(rel, str) and bool(SAFE_PATH.fullmatch(rel))
+            and all(p and not p.startswith(".") and not p.endswith((".", " ")) for p in rel.split("/")))
+
+
+def _sensitive(text: str, rel: str = "") -> bool:
+    is_test = bool(checks.TEST_PATH.search(rel))
+    for line in text.splitlines():
+        if checks.find_secret(line, is_test) or JWT.search(line):
+            return True
+        for rx in (KEYED, URL_LOGIN):
+            for m in rx.finditer(line):
+                value = m.group(1)
+                if checks.PLACEHOLDER.search(value) or value.startswith(("$", "{")):
+                    continue
+                if rx is URL_LOGIN or (len(re.findall(r"\d", value)) >= 3 and re.search(r"[A-Za-z]", value)
+                                       and not checks.WORDS.fullmatch(value)):
+                    return True
+    return False
+
+
+def _safe_text(text: str, rel: str = "") -> str:
+    if _sensitive(text, rel):
+        raise Pause(f"context: possible secret in {rel or 'the text for the provider'}; inspect it locally")
     return text
 
 
@@ -52,7 +93,7 @@ def _read(root: Path, rel: str) -> str:
     p = _file(root, rel)
     if not p.is_file() or p.stat().st_size > MAX_CONTEXT:
         raise Pause("context: missing or oversized approved input")
-    return _safe_text(p.read_text(encoding="utf-8"))
+    return _safe_text(p.read_text(encoding="utf-8"), rel)
 
 
 def _role(name: str) -> str:
@@ -76,7 +117,7 @@ class Loop:
         self.options = cfg["autonomous_loop"]
         self.limits = {**DEFAULTS, **self.options.get("limits", {})}
         self.engines = self.options.get("engine", {})
-        self.primary = self.engines.get("primary", "copilot")
+        self.primary = self.engines.get("primary", "claude")
         self.reviewer = self.engines.get("reviewer", self.primary)
         self.branch = f"sdlc/{req}"
         self.task = ""
@@ -154,7 +195,7 @@ class Loop:
         self.event("loop_dispatch", engine, role)
         cap = self.limits["max_credits"]
         credits = cap - self.memory["used"].get("credits", 0) if cap else None
-        answer, usage = invoke(engine, payload, self.remaining(), credits)
+        answer, usage = invoke(engine, payload, self.remaining(), credits, config.agent_model(self.cfg, role))
         for k in ("tokens", "credits", "cost_usd"):
             if k in usage:
                 totals = self.memory["used"]
@@ -163,6 +204,9 @@ class Loop:
                 self.memory["unknown"].append(k)
         self.memory.pop("inflight")
         self.save()
+        if "cost_usd" in usage:  # these calls are their own processes: the run that started the loop does not count them
+            events.emit(self.root, "loop_usage", req=self.req, stage="development", task=self.task or None, agent=role,
+                        cost_usd=usage["cost_usd"])
         self.budget()
         if answer.get("verdict") == "ESCALATE":
             reason = "scope: analyst, architect or planner and renewed human approval required"
@@ -171,23 +215,63 @@ class Loop:
             raise Pause(reason)
         return answer
 
-    def context(self, task: dict, item: dict, record: dict) -> dict:
-        key = f"{self.req}/{self.task}"
-        scopes = self.options.get("files", {})
-        fallback = scopes.get(f"{self.req}/fix") if task.get("area") == "fix" else task["files"]
-        paths = scopes.get(key, fallback)
-        if not paths or len(paths) > 24:
-            raise Pause("scope: configure exact autonomous_loop.files for this task")
-        sources = {}
-        for rel in paths:
-            if (not isinstance(rel, str) or not SAFE_PATH.fullmatch(rel) or PROTECTED.search(rel)
-                    or rel.casefold() in {p.casefold() for p in sources}
-                    or any(not part or part.startswith(".") or part.endswith((".", " ")) for part in rel.split("/"))
-                    or (task["files"] and not any(rel == f or rel.startswith(f.rstrip("/") + "/")
-                                                  for f in task["files"]))):
+    def scope(self, task: dict, item: dict) -> dict | None:
+        """What the coder may change: existing `files`, and `folders` where it may also add files. None when the plan
+        asks for something the loop never edits (docs, build files, tests only): that task needs the specialists."""
+        options = self.options.get("files", {})
+        explicit = options.get(f"{self.req}/{self.task}")
+        if task.get("area") == "fix" and not explicit:
+            explicit = options.get(f"{self.req}/fix")
+        planned = list(task["files"])
+        if not planned and task.get("area") == "fix":  # a fix stays within what the item's approved plan covers
+            planned = [f for t in item["tasks"] if t["id"] != self.task for f in t["files"]
+                       if _plain(f.rstrip("/*")) and not _protected(f.rstrip("/*"))]
+        if explicit:
+            if any(not _plain(p) or _protected(p) for p in explicit) or (task["files"] and not all(
+                    any(p == f or p.startswith(f.rstrip("/") + "/") for f in task["files"]) for p in explicit)):
                 raise Pause("scope: expected explicit unprotected paths within the approved task")
-            p = _file(self.root, rel)
-            sources[rel] = _read(self.root, rel) if p.exists() else None
+            files, folders, tests = list(dict.fromkeys(explicit)), [], []
+        else:
+            if not planned:
+                raise Pause("scope: configure exact autonomous_loop.files for this task")
+            if task.get("area") in ("test", "docs"):
+                return None
+            tests = [f for f in planned if TESTS.search(f.rstrip("/*"))]
+            rest = [f.rstrip("/*") for f in planned if f not in tests]
+            if any(".." in f or "\\" in f or ":" in f or f.startswith("/") for f in rest):
+                raise Pause("scope: unsafe path in the plan")
+            written_first = self.cfg["stages"]["development"].get("tdd")
+            if not rest or any(not _plain(f) or _protected(f) for f in rest) or (tests and not written_first):
+                return None
+            folders = [f for f in dict.fromkeys(rest) if (self.root / f).is_dir() or "." not in f.rsplit("/", 1)[-1]]
+            files = [f for f in dict.fromkeys(rest) if f not in folders]
+            for folder in folders:
+                tracked = self.git("ls-files", "-z", "--", folder).strip("\0").split("\0")
+                files.extend(f for f in tracked if f and f not in files and _plain(f) and not _protected(f))
+        if len(files) > MAX_FILES:
+            if task.get("area") == "fix" and not explicit:
+                return None  # the whole item is too wide for one fix: the specialists look for the right place
+            raise Pause(f"scope: more than {MAX_FILES} files; configure exact autonomous_loop.files for this task")
+        if len({f.casefold() for f in files}) != len(files):
+            raise Pause("scope: paths differ only in case")
+        return {"files": files, "folders": folders, "tests": [f.rstrip("/*") for f in tests]}
+
+    def tests(self, paths: list[str]) -> dict:
+        """The already written tests this task has to pass, for reading only. Left out when large or sensitive."""
+        out, size = {}, 0
+        names = self.git("ls-files", "-z", "--", *paths).strip("\0").split("\0") if paths else []
+        for rel in names:
+            p = self.root / rel
+            if not rel or p.suffix.lower() not in SOURCE or not p.is_file() or size + p.stat().st_size > MAX_TESTS:
+                continue
+            text = _file(self.root, rel).read_text(encoding="utf-8")
+            if not _sensitive(text, rel):
+                out[rel], size = text, size + len(text)
+        return out
+
+    def context(self, task: dict, item: dict, record: dict, scope: dict) -> dict:
+        key = f"{self.req}/{self.task}"
+        sources = {rel: _read(self.root, rel) if _file(self.root, rel).exists() else None for rel in scope["files"]}
         doc_paths = [f"specs/{self.req}.md"]
         doc_paths.extend(p for p in (f"docs/design/{self.req}/README.md", f"docs/adr/ADR-{self.req}.md",
                                      f"docs/plan/{self.req}/README.md") if (self.root / p).is_file())
@@ -200,7 +284,8 @@ class Loop:
         if not all(isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", i) for i in ids):
             raise Pause("scope: invalid acceptance identifier")
         context = {"req": self.req, "task": self.task, "title": task["title"], "type": state.item_type(item),
-                   "acceptance": ids, "files": sources, "documents": docs,
+                   "acceptance": ids, "files": sources, "new_files_allowed_under": scope["folders"],
+                   "read_only_tests": self.tests(scope["tests"]), "documents": docs,
                    "feedback": [_safe_text(entry["comment"]) for entry in item["stages"]["development"]["feedback"][-1:]],
                    "attempt": task["attempts"] + 1}
         _safe_text(task["title"])
@@ -208,11 +293,12 @@ class Loop:
             query = f"{key} {task['title']} {list(sources)} {record.get('finding', {}).get('kind', '')}"
             try:
                 graph = codegraph._potpie(self.root, "resolve", query[:500], timeout=self.remaining(),
-                                          env=clean_env("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"))
+                                          env=clean_env("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", *(
+                                              k.upper() for k in os.environ if k.upper().startswith("CONTEXT_ENGINE_"))))
                 if not graph:
                     raise RuntimeError("empty graph result")
                 context["graph"] = _safe_text(json.dumps(graph, ensure_ascii=False)[:5000])
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            except (OSError, RuntimeError, subprocess.TimeoutExpired, Pause):
                 self.event("loop_context", "Potpie unavailable; using approved paths")
         return context
 
@@ -221,18 +307,25 @@ class Loop:
 
         def runner(cwd: Path, name: str, cmd: str) -> dict:
             if (not cwd.resolve().is_relative_to(folder.resolve()) or cmd in prod or
-                    re.search(r"[;&|<>`\r\n]|\$\(|\b(?:deploy|publish|production|prod|sdlc|git|gh)\b", cmd, re.IGNORECASE)):
+                    re.search(r"[;&|<>`\r\n]|\$\(|\b(?:deploy|publish|production|prod|sdlc|git|gh)\b", BUILD_MODE.sub("", cmd), re.IGNORECASE)):
                 raise Pause("infrastructure: use a trusted local test command without shell syntax or deployment")
-            argv = shlex.split(cmd)
+            argv = split_command(cmd)
             if not argv:
                 raise Pause("infrastructure: empty check command")
             start = time.monotonic()
-            code, output = execute(argv, cwd, clean_env(), self.remaining(), diagnostics=True)
+            code, output = execute(argv, cwd, tool_env(), self.remaining(), diagnostics=True, scripts=True)
             if code in (126, 127):
                 raise Pause("infrastructure: check runner unavailable")
             return {"name": name, "command": cmd, "exit_code": code, "output": output[-3000:],
                     "seconds": round(time.monotonic() - start, 2), "status": "failed" if code else "passed"}
 
+        for comp in config.components(self.cfg):  # the candidate is a fresh checkout: no node_modules yet
+            commands, path = comp["commands"], folder / comp["path"]
+            if commands.get("install") and path.is_dir() and any(commands.get(c) for c in checks.CHECK_COMMANDS):
+                row = runner(path, f"{comp['name']}: install".removeprefix(": "), commands["install"])
+                if row["status"] != "passed":
+                    raise Pause(f"infrastructure: {row['name']} failed; run it locally")
+                self.git("checkout", "--quiet", "--", ".", cwd=folder)  # an install may rewrite its lock file
         report = checks.run(folder, self.req, self.cfg, runner=runner, publish=False, remaining=self.remaining)
         self.remaining()
         return report
@@ -242,24 +335,30 @@ class Loop:
             "context": ctx, "previous": record.get("finding"),
             "strategy": ("Re-examine assumptions and use a different minimal approach within scope."
                          if record.get("replans") else "Smallest change satisfying the assigned acceptance IDs."),
-            "contract": 'Return {"files":{"approved/path":"complete replacement text"}} for changed files only, '
+            "contract": 'Return {"files":{"approved/path":"complete replacement text"}} for changed files only: '
+                        'those in context.files, or new ones in a folder of context.new_files_allowed_under. '
+                        'context.read_only_tests must pass and cannot be changed. Return that object, '
                         'or {"verdict":"ESCALATE"} if scope, design, plan or tests must change.',
         })
         edits = answer.get("files")
-        if set(answer) != {"files"} or not isinstance(edits, dict) or set(edits) - ctx["files"].keys():
+        if set(answer) != {"files"} or not isinstance(edits, dict) or not edits or any(
+                p not in ctx["files"] and (not _plain(p) or _protected(p) or not any(
+                    p.startswith(f + "/") for f in ctx["new_files_allowed_under"])) for p in edits):
             raise Pause("scope: invalid or out-of-scope provider response")
         if any(not isinstance(v, str) or "\0" in v or len(v) > MAX_CONTEXT for v in edits.values()):
             raise Pause("scope: invalid replacement text")
-        if not any(ctx["files"][p] != v for p, v in edits.items()):
+        if not any(ctx["files"].get(p) != v for p, v in edits.items()):
             return None, _failure("no_progress", "")
-        with tempfile.TemporaryDirectory(prefix="sdlc-task-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="sdlc-task-", ignore_cleanup_errors=True) as tmp:
             wt = Path(tmp) / "candidate"
             self.git("worktree", "add", "--detach", "--quiet", str(wt), base)
             try:
                 for rel, text in edits.items():
                     target = _file(wt, rel)
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(_safe_text(text), encoding="utf-8", newline="")
+                    crlf = target.is_file() and b"\r\n" in target.read_bytes()  # keep the file's line endings
+                    text = _safe_text(text, rel).replace("\r\n", "\n")
+                    target.write_text(text, encoding="utf-8", newline="\r\n" if crlf else "")
                 self.git("add", "--", *edits, cwd=wt)
                 changed = self.git("diff", "--cached", "--name-only", "-z", cwd=wt).strip("\0").split("\0")
                 if not changed[0]:
@@ -314,9 +413,13 @@ class Loop:
                         "covered": covered}, None
             finally:
                 # Remove only our disposable detached registration, even after timeout.
-                result = subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=self.root,
-                                        capture_output=True, timeout=15, check=False)
-                if result.returncode:
+                # Installed packages make it large and, on Windows, deeper than 260 characters.
+                try:
+                    removed = subprocess.run(["git", "-c", "core.longpaths=true", "worktree", "remove", "--force", str(wt)],
+                                             cwd=self.root, capture_output=True, timeout=180, check=False).returncode == 0
+                except subprocess.TimeoutExpired:
+                    removed = False
+                if not removed:
                     self.event("loop_cleanup", "inspect stale disposable worktree registration")
 
     def finish(self, record: dict, task: dict) -> None:
@@ -354,17 +457,18 @@ class Loop:
             evidence = self.memory["tasks"].get(task["id"], {}).get("completed")
             if evidence:
                 results.append((task["id"], evidence))
-        if not results:
+        if not results and not self.memory.get("specialist"):
             raise Pause("handoff: no controller evidence for this cycle; inspect existing tasks")
         latest = next((e for _, e in results if e["sha"] == head), None)
-        if not latest:
+        if not latest and not self.memory.get("specialist"):
             raise Pause("handoff: branch advanced; refresh evidence with the normal specialist playbook")
         docs = {f".sdlc/reviews/{self.req}-{tid}.md":
                 f"Verdict: APPROVE\n\nIndependent review: `{e['sha']}`\n\nCovered: {', '.join(e['covered'])}\n"
                 for tid, e in results}
-        with tempfile.TemporaryDirectory(prefix="sdlc-evidence-") as temp:
-            report = checks.write_report(Path(temp), self.req, latest["report"])
-            docs[f"docs/dev/{self.req}/checks.md"] = report.read_text(encoding="utf-8")
+        if latest:
+            with tempfile.TemporaryDirectory(prefix="sdlc-evidence-") as temp:
+                report = checks.write_report(Path(temp), self.req, latest["report"])
+                docs[f"docs/dev/{self.req}/checks.md"] = report.read_text(encoding="utf-8")
         if self.guard(docs) != head:
             raise Pause("handoff: branch changed while writing evidence")
         for rel, text in docs.items():
@@ -378,7 +482,8 @@ class Loop:
         for rel in docs:
             if rel not in artifacts:
                 state.add_artifact(self.root, self.req, rel)
-        return {"action": "handoff", "revision": head, "next": "Development 9-15: verify, trace, handover, PR, gate"}
+        return {"action": "handoff", "revision": head, "next": ("Development 9-15: verify, trace, handover, PR, gate" if latest else
+                         "Development 8-15: a specialist task changed the branch last, so run `sdlc check` first")}
 
     def pr_feedback(self, item: dict) -> dict:
         pr = item.get("pr")
@@ -456,6 +561,15 @@ class Loop:
             record = self.memory["tasks"].setdefault(self.task, {
                 "expires": time.time() + self.limits["max_task_minutes"] * 60, "history": [], "replans": 0})
             base = self.guard()
+            scope = self.scope(task, item)
+            if not active and scope is None:
+                if self.task not in self.memory.setdefault("specialist", []):
+                    self.memory["specialist"].append(self.task)
+                    self.event("loop_specialist", "outside the loop's scope: normal agents take this task")
+                self.memory["tasks"].pop(self.task, None)
+                self.save()
+                return {"action": "specialist_task", "task": self.task, "reason": "the plan includes files the loop "
+                        "never edits", "next": "Development 3-7 for this task only, then run the loop again"}
             if active and (record.get("base") != base or record.get("attempt") != task["attempts"]):
                 raise Pause("recovery: another executor owns this task")
             if record.get("stop"):
@@ -467,7 +581,9 @@ class Loop:
                 raise Pause("budget: task attempt limit reached")
             if active and task["status"] == state.T_REVIEW:
                 raise Pause("recovery: interrupted review without durable verdict; inspect and fail this attempt")
-            ctx = self.context(task, item, record)
+            if scope is None:
+                raise Pause("recovery: another executor owns this task")
+            ctx = self.context(task, item, record, scope)
             if active:
                 ctx["attempt"] = task["attempts"]
             self.memory["iterations"] += 1

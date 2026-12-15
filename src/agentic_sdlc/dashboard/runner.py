@@ -19,6 +19,7 @@ from typing import Any
 import sys
 
 from .. import config, events, gitops, release, state
+from ..loop_agents import DEFAULTS
 from ..state import UI_FRAMEWORKS
 from . import localplugin
 
@@ -169,11 +170,18 @@ class Runner:
             f = open(log, "w")
             f.write(f"$ {shlex.join(run.command)}\n\n")
             f.flush()
+            env = run_env(run_id)
+            loop = config.load(self.root).get("autonomous_loop") or {}
+            if loop.get("enabled"):  # one `sdlc loop` call runs for longer than the 10 minutes a command may take
+                minutes = (loop.get("limits") or {}).get("max_run_minutes", DEFAULTS["max_run_minutes"])
+                wanted = int((minutes + 5) * 60_000)
+                current = env.get("BASH_MAX_TIMEOUT_MS", "")
+                env["BASH_MAX_TIMEOUT_MS"] = str(max(wanted, int(current) if current.isdigit() else 0))
             try:
                 group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                          else {"start_new_session": True})
                 proc = subprocess.Popen(run.command, cwd=self.root, stdout=f, stderr=subprocess.STDOUT,
-                                        stdin=subprocess.DEVNULL, env=run_env(run_id), **group)
+                                        stdin=subprocess.DEVNULL, env=env, **group)
             except OSError as e:
                 f.close()
                 raise RuntimeError(f"Could not start Claude Code ({run.command[0]}): {e}") from e
