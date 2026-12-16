@@ -56,7 +56,7 @@ export function NotifyBell() {
               <input type="checkbox" checked={p.sound} onChange={(e) => update({ ...p, sound: e.target.checked })} />
               Play a short sound
             </label>
-            <button className="btn small" onClick={() => show("done", "✅ Test notification", "Notifications from the Agentic SDLC dashboard work.", undefined, "sdlc-test", true)}>
+            <button className="btn small" onClick={() => show("done", "✅ Test notification", "Notifications from the AI-SDLC dashboard work.", undefined, "sdlc-test", true)}>
               Send a test notification
             </button>
           </fieldset>

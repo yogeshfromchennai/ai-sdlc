@@ -100,7 +100,7 @@ def deploy(root: Path, req: str, env: str, cfg: dict[str, Any]) -> dict[str, Any
     e = _env(cfg, env)
     if human_only(cfg, env):
         cmd = e.get("deploy") or "<your production deploy>"
-        raise ReleaseError(f"{env} is deployed by a person, never by Agentic SDLC or an agent. When you are ready: "
+        raise ReleaseError(f"{env} is deployed by a person, never by AI-SDLC or an agent. When you are ready: "
                            f"merge the PR, run `{cmd}` yourself, then `sdlc deployed {req} {env}` and "
                            f"`sdlc smoke {req} {env}`.")
     if not e.get("deploy"):

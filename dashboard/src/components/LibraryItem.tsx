@@ -19,7 +19,7 @@ export interface LibEntry {
 
 const SOURCE_TEXT: Record<LibSource, string> = {
   yours: "Your own file (set in sdlc.config.yaml)", edited: "Yours: uploaded or edited in this repo",
-  company: "Company default", default: "Agentic SDLC default", missing: "Missing",
+  company: "Company default", default: "AI-SDLC default", missing: "Missing",
 };
 
 const html = (md: string) => DOMPurify.sanitize(marked.parse(md, { async: false }) as string);

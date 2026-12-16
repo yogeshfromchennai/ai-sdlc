@@ -190,7 +190,7 @@ if __name__ == "__main__":
     a = p.parse_args()
     target = Path(a.path).resolve()
     if (target / "sdlc.config.yaml").exists():
-        sys.exit(f"{target} already has an Agentic SDLC config; pick an empty folder.")
+        sys.exit(f"{target} already has an AI-SDLC config; pick an empty folder.")
     print(json.dumps(seed(target), indent=2))
     if a.live:
         try:

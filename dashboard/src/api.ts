@@ -52,6 +52,10 @@ export interface Effort {
 }
 
 export interface Item {
+  checks?: { ts: string; head: string; passed: boolean; results: { name: string; status: string }[] };
+  pr?: { number: number; url: string; head: string; updated: string; draft?: boolean; label?: string;
+         statuses?: Record<string, string> } | null;
+  jira?: { key: string; url: string; status?: string; issuetype?: string };
   id: string;
   title: string;
   type?: WorkTypeName; // missing on items made before work types: a feature
@@ -113,15 +117,14 @@ export interface Coders { effective: number; own: number | null; default: number
 export interface BranchGit { branch: string; remote: string; on_remote: boolean; ahead: number; head: string }
 
 export interface ItemDetail extends Item {
+  loop?: { max_iterations: number; max_attempts: number; max_run_minutes: number;
+    iterations?: number; unavailable?: boolean; reasons?: Record<string, string> } | null;
   stage_titles: Record<string, string>;
   git?: BranchGit | null;
   auto_push?: boolean;
   auto_merge?: boolean;
   coders?: Coders;
   can_retype: boolean;
-  checks?: { ts: string; head: string; passed: boolean; results: { name: string; status: string }[] };
-  pr?: { number: number; url: string; head: string; updated: string; draft?: boolean; label?: string;
-         statuses?: Record<string, string> } | null;
   deployments?: { env: string; commit: string; version?: string; ts: string; by: string; ok: boolean }[];
   smoke?: { env: string; ok: boolean; ts: string }[];
   reviews: Record<string, string>;
@@ -172,7 +175,7 @@ export interface Project {
 
 export interface SdlcEvent {
   ts: string;
-  source: "engine" | "hook" | "agent";
+  source: "engine" | "hook" | "agent" | "jira";
   event: string;
   req?: string;
   stage?: string;
@@ -534,6 +537,36 @@ const sendJson = <T,>(path: string, body: unknown) =>
     body: JSON.stringify(body),
   });
 
+export type RunSection = "canvas" | "context" | "impact" | "evidence" | "activity";
+export type Destination = RunSection | "approvals";
+export type FactoryAnswer = {
+  mode: string; answer: string; notice: string; meter: { cost_usd?: number; tokens?: number; credits?: number };
+  sources: { id: string; text: string; target: Destination }[];
+};
+export type Observation = {
+  index: number;
+  kind: string; at: string | null; stage: string | null; task: string | null; agent: string | null;
+  model?: string; run?: string; path?: string; elapsed_seconds?: number; tokens?: number; cost_usd?: number;
+  credits?: number; estimate?: number | null; attempt?: number; graph?: boolean; feedback?: boolean; previous?: boolean;
+  manifest?: Record<string, string[]>;
+};
+export interface ContextReference {
+  path: string; source: string; required: boolean; planned: boolean; state: string; id?: string; digest?: string;
+}
+export interface ItemContext {
+  scope: Record<string, string[]>; artifacts: Record<string, string[]>; ready: string[];
+  roles: Record<string, { model: string | null; output: string }>; graph: string; references: ContextReference[];
+  events: Observation[]; limited: boolean; has_pin?: boolean; stale?: boolean; warning?: string; enabled?: boolean;
+}
+export const factoryApi = {
+  mode: () => req<{ provider: string | null }>("/api/factory"),
+  ask: (id: string, question: string, provider: boolean) =>
+    sendJson<FactoryAnswer>(`/api/items/${id}/ask`, { question, use_provider: provider }),
+  context: (id: string) => req<ItemContext>(`/api/items/${id}/context`),
+  pin: (id: string, ref?: ContextReference) =>
+    sendJson<{ saved: boolean }>(`/api/items/${id}/context`, { choice: ref?.id ?? null, digest: ref?.digest }),
+};
+
 export const fixApi = {
   all: () => req<{ req: string; title: string; type: WorkTypeName; blockers: Blocker[] }[]>("/api/blockers"),
   spec: (id: string) => req<SpecForm>(`/api/items/${id}/spec`),
@@ -715,11 +748,23 @@ export const sessionApi = {
 };
 
 export interface JiraStatus {
+  imported: Record<string, string>;
   enabled: boolean; base_url: string | null; jql?: string; poll_minutes: number; auto_start: boolean;
   credentials: string | null; last?: { at: string; error: string | null; imported: string[] } | null;
 }
+export interface Story {
+  key: string; title: string; kind: string; type: WorkTypeName; description: string; revision: string;
+  status: string | null; priority: string | null; assignee: string | null; req: string | null;
+}
 export interface JiraSyncResult { matched: number; already_imported: number; imported: { key: string; req?: string }[]; failed: unknown[] }
 export const jiraApi = {
+  inbox: (reference: string) => req<{ stories: Story[]; existing?: string; limited?: boolean }>(
+    `/api/jira/inbox?reference=${encodeURIComponent(reference)}`),
+  importStory: ({ key, revision }: Story, run: boolean) =>
+    req<{ req: string; existing?: boolean; run_error?: string }>("/api/jira/import", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-SDLC-Human": humanToken() },
+      body: JSON.stringify({ key, revision, run }),
+    }),
   status: () => req<JiraStatus>("/api/jira"),
   sync: () => req<JiraSyncResult>("/api/jira/sync", { method: "POST", headers: { "X-SDLC-Human": humanToken() } }),
 };

@@ -10,6 +10,7 @@ import "@fontsource-variable/source-sans-3/wght.css";
 import "@fontsource/source-code-pro/400.css";
 import "@fontsource/source-code-pro/500.css";
 import "./styles.css";
+import "./workspace.css";
 
 applyTheme(); // before the first paint, so the page does not flash in the other theme
 

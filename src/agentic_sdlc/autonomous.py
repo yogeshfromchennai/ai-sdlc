@@ -111,6 +111,112 @@ def _failure(label: str, output: str) -> dict:
             "signature": _digest([label, re.sub(r"\d+", "#", normalized)])}
 
 
+def context_documents(root: Path, cfg: dict, item: dict) -> list[str]:
+    req = item["id"]
+    paths = [f"specs/{req}.md"]
+    paths.extend(p for p in (f"docs/design/{req}/README.md", f"docs/adr/ADR-{req}.md",
+                             f"docs/plan/{req}/README.md") if _file(root, p).is_file())
+    paths.extend(f"specs/{link['req']}.md" for link in item.get("links", []))
+    for role in ("dev-coder", "dev-code-reviewer"):
+        paths.extend(standards.for_agent(root, cfg, role))
+    return list(dict.fromkeys(paths))
+
+
+def _pin_path(root: Path, req: str) -> Path:
+    if not re.fullmatch(r"REQ-\d+", req):
+        raise Pause("context: invalid work item")
+    return _file(root, f".sdlc/run/context/{req}.json")
+
+
+def optional_documents(root: Path, cfg: dict, item: dict) -> dict[str, str]:
+    """Only explicitly approved, item-owned design/plan appendices, never required inputs."""
+    from .design import WORKSTREAMS
+
+    if not (cfg.get("autonomous_loop") or {}).get("enabled"):
+        return {}
+    required = set(context_documents(root, cfg, item))
+    paths = {}
+    for stage, folder, names in (("design", "design", WORKSTREAMS), ("planning", "plan", ("test-plan", "release-plan"))):
+        st = item["stages"][stage]
+        if st["status"] != state.APPROVED:
+            continue
+        artifacts = {p.replace("\\", "/") for p in st["artifacts"]}
+        for name in names:
+            path = f"docs/{folder}/{item['id']}/{name}.md"
+            if path in artifacts and path not in required:
+                paths[f"{stage}:{name}"] = path
+    return paths
+
+
+def context_pin(root: Path, req: str) -> dict:
+    path = _pin_path(root, req)
+    if not path.is_file():
+        return {}
+    try:
+        if path.stat().st_size > 512:
+            raise ValueError
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or not all(isinstance(record.get(k), str) for k in ("id", "digest")):
+            raise ValueError
+        return record
+    except (OSError, ValueError) as exc:
+        raise Pause("context: invalid preference; clear the pin in Context Explorer") from exc
+
+
+def optional_text(root: Path, path: str) -> str:
+    text = _read(root, path)
+    if len(text) > 8000 or re.search(r"(?i)<(?:think|analysis|reasoning)>|private reasoning|chain.of.thought", text):
+        raise Pause("context: optional appendix unavailable")
+    return text
+
+
+def save_context_pin(root: Path, cfg: dict, item: dict, choice: str | None, digest: str | None) -> None:
+    path = _pin_path(root, item["id"])
+    if choice is None:
+        path.unlink(missing_ok=True)
+        return
+    rel = optional_documents(root, cfg, item).get(choice)
+    if not rel or _digest(optional_text(root, rel)) != digest:
+        raise Pause("context: reference is not eligible or has changed")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
+        json.dump({"id": choice, "digest": digest}, tmp)
+    try:
+        Path(tmp.name).replace(path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def dashboard_summary(root: Path, cfg: dict, item: dict) -> dict | None:
+    """Expose bounded counters and reason categories, never prompt or review content."""
+    options = cfg.get("autonomous_loop") or {}
+    if not options.get("enabled"):
+        return None
+    limits = {**DEFAULTS, **options.get("limits", {})}
+    cycle = len(item["stages"]["development"]["feedback"])
+    summary = {"max_iterations": limits["max_iterations"], "max_run_minutes": limits["max_run_minutes"],
+               "max_attempts": min(limits["max_attempts"], cfg["stages"]["development"].get("max_attempts", 2))}
+    try:
+        path = _file(root, f".sdlc/run/loop/{item['id']}-{cycle}.json")
+        if not path.exists():
+            return summary
+        if not path.is_file() or path.stat().st_size > 2_000_000:
+            raise ValueError
+        memory = json.loads(path.read_text(encoding="utf-8"))
+        iterations = memory["iterations"]
+        if type(iterations) is not int or iterations < 0 or not isinstance(memory["tasks"], dict):
+            raise ValueError
+        reasons = {}
+        for task in item["tasks"]:
+            record = memory["tasks"].get(task["id"], {})
+            kind = record.get("finding", {}).get("kind")
+            if kind in ("no_progress", "integration", "compile", "test", "quality", "review"):
+                reasons[task["id"]] = kind
+        return {**summary, "iterations": iterations, "reasons": reasons}
+    except (Pause, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return {**summary, "unavailable": True}
+
+
 class Loop:
     def __init__(self, root: Path, cfg: dict, req: str, path: Path):
         self.root, self.cfg, self.req, self.path = root, cfg, req, path
@@ -192,7 +298,14 @@ class Loop:
             raise Pause("context: narrow the task; inputs too large")
         self.memory["inflight"] = role
         self.save()
-        self.event("loop_dispatch", engine, role)
+        ctx = payload["context"]
+        # Names only. Do not put prompts, code, comments or model replies in the event stream.
+        manifest = {k: list(ctx[k]) for k in ("documents", "files", "read_only_tests")}
+        manifest.update(graph="graph" in ctx, feedback=bool(ctx["feedback"]), previous=bool(payload.get("previous")),
+                        candidate=list(payload.get("candidate", {})), attempt=ctx["attempt"])
+        events.emit(self.root, "loop_dispatch", req=self.req, stage="development", task=self.task,
+                    agent=role, detail=engine, context_manifest=manifest)
+        started = time.monotonic()
         cap = self.limits["max_credits"]
         credits = cap - self.memory["used"].get("credits", 0) if cap else None
         answer, usage = invoke(engine, payload, self.remaining(), credits, config.agent_model(self.cfg, role))
@@ -204,9 +317,8 @@ class Loop:
                 self.memory["unknown"].append(k)
         self.memory.pop("inflight")
         self.save()
-        if "cost_usd" in usage:  # these calls are their own processes: the run that started the loop does not count them
-            events.emit(self.root, "loop_usage", req=self.req, stage="development", task=self.task or None, agent=role,
-                        cost_usd=usage["cost_usd"])
+        events.emit(self.root, "loop_usage", req=self.req, stage="development", task=self.task or None, agent=role,
+                    elapsed_seconds=round(time.monotonic() - started, 3), **usage)
         self.budget()
         if answer.get("verdict") == "ESCALATE":
             reason = "scope: analyst, architect or planner and renewed human approval required"
@@ -272,13 +384,14 @@ class Loop:
     def context(self, task: dict, item: dict, record: dict, scope: dict) -> dict:
         key = f"{self.req}/{self.task}"
         sources = {rel: _read(self.root, rel) if _file(self.root, rel).exists() else None for rel in scope["files"]}
-        doc_paths = [f"specs/{self.req}.md"]
-        doc_paths.extend(p for p in (f"docs/design/{self.req}/README.md", f"docs/adr/ADR-{self.req}.md",
-                                     f"docs/plan/{self.req}/README.md") if (self.root / p).is_file())
-        doc_paths.extend(f"specs/{link['req']}.md" for link in item.get("links", []))
-        for role in ("dev-coder", "dev-code-reviewer"):
-            doc_paths.extend(standards.for_agent(self.root, self.cfg, role))
-        docs = {p: _read(self.root, p) for p in dict.fromkeys(doc_paths)}
+        doc_paths = context_documents(self.root, self.cfg, item)
+        docs = {p: _read(self.root, p) for p in doc_paths}
+        pin = context_pin(self.root, self.req)
+        if pin:
+            rel = optional_documents(self.root, self.cfg, item).get(pin["id"])
+            if not rel or _digest(text := optional_text(self.root, rel)) != pin["digest"]:
+                raise Pause("context: pinned appendix changed; review or clear the pin in Context Explorer")
+            docs[rel] = text
         spec = docs[doc_paths[0]]
         ids = task["acceptance"] or sorted(set(re.findall(r"\bAC-\d+\b", spec))) or ["TASK"]
         if not all(isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", i) for i in ids):

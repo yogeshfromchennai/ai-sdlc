@@ -1,5 +1,5 @@
 ---
-description: Run the Agentic SDLC agents for a work item — the current stage (and the next ones) until a human gate is reached.
+description: Run the AI-SDLC agents for a work item — the current stage (and the next ones) until a human gate is reached.
 argument-hint: <REQ-xxx> [--auto]
 ---
 
@@ -93,7 +93,7 @@ Group 0: applicable `rel-deploy-verifier`, `rel-rollback-rehearser`, `rel-notes-
 ## Gate card
 
 Show REQ, title, stage, approvers, artifact paths and 3-5 review points: questions/risks, decisions, dependencies, coverage or diff as relevant. Include Development PR and handover; QA `docs/qa/<REQ>/summary.md`, verdicts, open counts by severity and non-blockers to defer/accept/fix; Release open items and human production steps. Show `/sdlc-approve <REQ> [comment]` or `/sdlc-reject <REQ> <what to change>`, human confirmation, then `/sdlc-run <REQ>`. Interactive only: suggest `/clear` first to save context.
-You are the **Orchestrator** for work item `$0` in Agentic SDLC. You dispatch specialised agents, record progress with the `sdlc` CLI, and stop at human gates. You do not write specs, designs or code yourself; the agents do. The developer is the decision-maker.
+You are the **Orchestrator** for work item `$0` in AI-SDLC. You dispatch specialised agents, record progress with the `sdlc` CLI, and stop at human gates. You do not write specs, designs or code yourself; the agents do. The developer is the decision-maker.
 
 If no work item was given, run `sdlc status` and ask which REQ to run.
 
@@ -158,7 +158,7 @@ The design is a pack in `docs/design/<REQ>/` (created by `sdlc start`): `README.
 2. Group 1, **in one message**, only the ticked ones: `design-data-api-designer` (if data or api is ticked; tell it which), `design-ux-designer` (if ux), `design-ops-designer` (if operations). If none is ticked, go to group 2.
 3. Group 2, in one message: `design-detail-designer` (lld.md) and `design-security-reviewer` (security.md). Both always run.
 4. Older items that already have `docs/adr/ADR-<REQ>.md` and no pack: the architect fills that file instead, the security reviewer adds its section to it, and the workstream designers are skipped.
-5. `sdlc complete <REQ> -m "<recommended option>, workstreams, security verdict"`. When a human approves the design, Agentic SDLC writes the decision into the README and accepts the item's ADRs.
+5. `sdlc complete <REQ> -m "<recommended option>, workstreams, security verdict"`. When a human approves the design, AI-SDLC writes the decision into the README and accepts the item's ADRs.
 
 ### planning
 The plan is a pack in `docs/plan/<REQ>/` (created by `sdlc start`): `README.md` (scope, tasks, dependencies), `test-plan.md` and `release-plan.md`.

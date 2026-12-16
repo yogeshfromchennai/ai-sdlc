@@ -1,7 +1,7 @@
-# Company policy for Agentic SDLC. Keep it in a company repo (e.g. acme/sdlc-policy) and point projects at it:
+# Company policy for AI-SDLC. Keep it in a company repo (e.g. acme/sdlc-policy) and point projects at it:
 #   sdlc.config.yaml:  org: ../sdlc-policy        (a path, relative to the repo)
 #   or the environment: SDLC_ORG_CONFIG=~/src/sdlc-policy/org.yaml
-# Order: Agentic SDLC defaults < `defaults` below < the project's config < `policy` below (enforced on every load).
+# Order: AI-SDLC defaults < `defaults` below < the project's config < `policy` below (enforced on every load).
 version: 1
 name: Acme
 min_version: "0.7.0"            # oldest agentic-sdlc the company supports; older CLIs refuse to run

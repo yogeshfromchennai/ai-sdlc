@@ -28,7 +28,8 @@ export function Login({ setup, onSignedIn }: { setup: boolean; onSignedIn: (user
     <div className="login-page">
       <div className="login-theme"><ThemeSwitch /></div>
       <form className="panel login-card" onSubmit={submit}>
-        <div className="brand"><Logo size={28} />Agentic SDLC</div>
+        <div className="brand"><Logo size={28} />AI-SDLC</div>
+        <p className="muted small">Fork maintained by Yogeshwaran Magesh (@yogeshfromchennai)</p>
         <h1>{setup ? "Create your account" : "Sign in"}</h1>
         <p className="muted small">
           {setup ? "This is the first visit: choose the user name and password that will protect this dashboard."

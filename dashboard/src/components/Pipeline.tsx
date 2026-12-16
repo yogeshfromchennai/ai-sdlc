@@ -56,6 +56,7 @@ export function Pipeline({ items, project, metrics, selected, select }: {
     return () => clearInterval(t);
   }, []);
   const syncNow = async () => {
+    if (!window.confirm("Import a batch of new stories from the configured Jira query? Use Jira inbox to review just one.")) return;
     setSyncing(true); setSyncMsg(null);
     try {
       const r = await jiraApi.sync();
@@ -95,10 +96,10 @@ export function Pipeline({ items, project, metrics, selected, select }: {
         {jira?.enabled && (
           <span className="jira-sync">
             <span className={`muted small ${jira.last?.error ? "jira-err" : ""}`} title={jira.last?.error || jira.jql || ""}>
-              Jira {jira.last?.error ? "sync failed" : "synced"} {ago(jira.last?.at)} · auto every {jira.poll_minutes} min
+              Jira {jira.last?.error ? "sync failed" : "synced"} {ago(jira.last?.at)} · {jira.poll_minutes > 0 ? `every ${jira.poll_minutes} min` : "manual"}
             </span>
             <button className="btn small" disabled={syncing} onClick={syncNow} title="Fetch new Jira stories now">
-              {syncing ? "Syncing…" : "⟳ Sync now"}
+              {syncing ? "Importing…" : "Import batch"}
             </button>
           </span>
         )}
@@ -129,7 +130,7 @@ export function Pipeline({ items, project, metrics, selected, select }: {
             <tbody>
               {[...shown].reverse().map((it) => (
                 <tr key={it.id} className={it.id === selected ? "sel" : ""} onClick={() => select(it.id)}>
-                  <td className="id" style={{ paddingLeft: 14 }}>{it.id}</td>
+                  <td className="id" style={{ paddingLeft: 14 }}><button className="link mono" aria-label={`Open ${it.id}`}>{it.id}</button></td>
                   <td><TypeBadge type={typeOf(it)} /></td>
                   <td className="t" title={it.title}>{it.title}</td>
                   {stages.map((s) => {

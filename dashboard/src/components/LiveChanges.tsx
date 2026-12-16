@@ -8,13 +8,14 @@ const time = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: "2-digi
 const who = (a?: string) => (a || "orchestrator").split(":").pop()!.replace(/^(dev|req|design|plan|qa|rel)-/, "");
 
 /** Under the stage hub: what the agents are changing right now, newest first, updated as events stream in. */
-export function LiveChanges({ req, version }: { req: string; version: number }) {
+export function LiveChanges({ req, version, events }: { req: string; version: number; events?: SdlcEvent[] }) {
   const [evs, setEvs] = useState<SdlcEvent[]>([]);
   const [all, setAll] = useState(false);
   const [mode, setMode] = useState<"graph" | "list">("graph");
   useEffect(() => {
+    if (events) { setEvs(events.filter(x => x.event === "tool_use")); return; }
     api.events(2000, req).then((e) => setEvs(e.filter((x) => x.event === "tool_use")), () => {});
-  }, [req, version]);
+  }, [req, version, events]);
   const shown = evs.filter((e) => all || FILE_TOOLS.has(e.tool || "")).slice(-60).reverse();
   const files = new Set(evs.filter((e) => FILE_TOOLS.has(e.tool || "")).map((e) => projectPath(e.detail || ""))).size;
   return (

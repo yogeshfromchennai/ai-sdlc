@@ -20,7 +20,7 @@ interface Frame {
 function frames(team: TeamLead[]): Frame[] {
   const out: Frame[] = [
     { stage: "", kind: "ask", active: [], caption: "You describe what you need", detail: `“${TASK}”`, outputs: [] },
-    { stage: "", kind: "sort", active: [], caption: "Agentic SDLC sorts it", detail: `✨ Feature · ${REQ} · you confirm, agents start`, outputs: [] },
+    { stage: "", kind: "sort", active: [], caption: "AI-SDLC sorts it", detail: `✨ Feature · ${REQ} · you confirm, agents start`, outputs: [] },
   ];
   for (const t of team) {
     if (t.status === "human") {

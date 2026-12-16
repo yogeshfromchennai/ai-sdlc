@@ -7,7 +7,7 @@ const SOURCE: Record<LibSource, { label: string; tip: string }> = {
   yours: { label: "Yours", tip: "The team's own file, set in sdlc.config.yaml" },
   edited: { label: "Edited here", tip: "Started from the default and changed in this repo" },
   company: { label: "Company default", tip: "From the company policy repo (org.yaml templates)" },
-  default: { label: "Agentic SDLC default", tip: "Agentic SDLC's own version; edit the file to make it yours" },
+  default: { label: "AI-SDLC default", tip: "AI-SDLC's own version; edit the file to make it yours" },
   missing: { label: "Missing", tip: "The file is not there: run sdlc upgrade" },
 };
 
@@ -61,7 +61,7 @@ export function Library({ openFile, openSettings }: { openFile: (path: string) =
           <h1>Library</h1>
           <p className="muted">
             The standards, skills and templates your agents follow. Your own files win; anything you have not
-            replaced uses Agentic SDLC's defaults, which you can edit in the repo.
+            replaced uses AI-SDLC's defaults, which you can edit in the repo.
           </p>
         </div>
         <div className="lib-stats">

@@ -12,11 +12,14 @@ import { LiveView } from "./LiveView";
 import { HubView } from "./HubView";
 import { StatusBadge, TypeBadge } from "./Status";
 import { TaskDag } from "./TaskDag";
+import { RunWorkspace, StageTrack } from "./RunWorkspace";
+import { UsagePanel } from "./UsagePanel";
+import type { RunSection } from "../api";
 
 const NEXT_TEXT: Record<string, string> = {
   run_stage: "Agents can work on this stage. They run until the next gate.",
   complete_stage: "All tasks are merged. Agents will wrap up the stage.",
-  await_gate: "Waiting for your decision in the inbox above.",
+  await_gate: "Waiting for your decision in Approvals.",
 };
 const RUNNABLE = new Set(["run_stage", "complete_stage"]);
 const OPEN = new Set(["open", "fixing", "fixed", "reopened"]);
@@ -113,29 +116,27 @@ function Retype({ item, project, done }: { item: Detail; project: Project | null
   );
 }
 
-export function ItemDetail({ id, project, version, openFile, select, refresh, close }: {
+export function ItemDetail({ id, project, version, openFile, select, refresh, close, approvals, section }: {
+  section: RunSection;
   id: string; project: Project | null; version: number; openFile: (p: string) => void;
-  select: (id: string) => void; refresh: () => void; close: () => void;
+  select: (id: string) => void; refresh: () => void; close: () => void; approvals: () => void;
 }) {
   const [item, setItem] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
   const [logRun, setLogRun] = useState<Run | null>(null);
   const [logHidden, setLogHidden] = useState(false);
-  const [view, setView] = useState<"summary" | "live" | "detail">("summary");
+  const [view, setView] = useState<"workspace" | "summary" | "live" | "detail">("workspace");
 
   useEffect(() => {
-    api.item(id).then((d) => { setItem(d); setErr(""); }, (e: Error) => setErr(e.message));
+    let active = true;
+    api.item(id).then((d) => { if (active) { setItem(d); setErr(""); } }, (e: Error) => { if (active) setErr(e.message); });
+    return () => { active = false; };
   }, [id, version]);
 
   useEffect(() => {
     setLogRun(null);
     setLogHidden(false);
   }, [id]);
-
-  // While agents run, open on the live view; the person can switch back to the summary.
-  useEffect(() => {
-    if (item?.run) setView("live");
-  }, [item?.run?.id]);
 
   // Show the log of a running agent run automatically (unless the user hid it).
   useEffect(() => {
@@ -161,6 +162,7 @@ export function ItemDetail({ id, project, version, openFile, select, refresh, cl
   let reached = true;
   return (
     <section className="panel" id="item-detail">
+      <div className="story-pin">
       <div className="detail-head">
         <span className="id">{item.id}</span>
         <TypeBadge type={typeOf(item)} />
@@ -177,7 +179,9 @@ export function ItemDetail({ id, project, version, openFile, select, refresh, cl
         <span style={{ color: "var(--muted)", fontSize: 12 }}>updated {since(item.updated)} ago</span>
         <button className="proposal-close" onClick={close} title="Hide details (the item and any running agents are not affected)"
           aria-label="Hide details">✕</button>
-        <h3 className="detail-title">{item.title}</h3>
+        <h1 className="detail-title" title={item.title}>{item.title}</h1>
+      </div>
+      <StageTrack item={item} />
       </div>
 
       {(item.links?.length || item.size || item.doc_format) ? (
@@ -239,20 +243,22 @@ export function ItemDetail({ id, project, version, openFile, select, refresh, cl
       {!!item.flow?.length && (
         <div className="view-switch">
           <div className="tabs">
+            <button className={view === "workspace" ? "on" : ""} onClick={() => setView("workspace")}>Live run</button>
             <button className={view === "summary" ? "on" : ""} onClick={() => setView("summary")}>Summary</button>
             <button className={view === "live" ? "on" : ""} onClick={() => setView("live")}>
-              {item.run ? <><span className="dot-live pulse" /> Live</> : "Live"}
+              Stage hub
             </button>
             <button className={view === "detail" ? "on" : ""} onClick={() => setView("detail")}>Detail</button>
           </div>
-          <span className="muted small">{view === "live" ? "The orchestrator directing every stage, live" : view === "detail" ? "Every sub-agent's actions and results, step by step" : "Every stage at a glance"}</span>
+          {cur?.status === "awaiting_approval" && <button className="btn amber" onClick={approvals}>Review in Approvals →</button>}
         </div>
       )}
       {view === "live" && item.flow?.length ? (
         <HubView req={item.id} flow={item.flow} current={item.current_stage} running={!!item.run || !!item.agents_active} user={item.user ?? ""}
           goLive={item.go_live} version={version} />
       ) : null}
-      {view === "live" && item.flow?.length ? <LiveChanges req={item.id} version={version} /> : view === "detail" && item.flow?.length ? (
+      {view === "workspace" && item.flow?.length ? <RunWorkspace {...{ item, version, openFile, section }} />
+      : view === "live" && item.flow?.length ? <LiveChanges req={item.id} version={version} /> : view === "detail" && item.flow?.length ? (
         <LiveView req={item.id} current={item.current_stage} version={version} user={item.user ?? ""} />
       ) : item.flow?.length ? <ItemFlow flow={item.flow} user={item.user ?? ""} current={item.current_stage} running={!!item.run || !!item.agents_active}
         lastRun={item.run ? null : item.last_run ?? null} held={item.blockers?.filter((b) => b.blocking !== false).length ?? 0} goLive={item.go_live} /> : (
@@ -299,6 +305,7 @@ export function ItemDetail({ id, project, version, openFile, select, refresh, cl
           )}
         </div>
       )}
+      <UsagePanel id={item.id} version={version} />
       {((item.coders && item.stage_titles) || item.git) && (
         <section className="delivery">
           <h3 className="delivery-title">Delivery</h3>
