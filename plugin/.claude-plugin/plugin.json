@@ -1,7 +1,10 @@
 {
   "name": "agentic-sdlc",
   "version": "0.9.2",
-  "description": "Multi-agent AI-native SDLC: specialised agents per stage, human approval gates, parallel coders in worktrees, live status events.",
-  "author": { "name": "Agentic SDLC" },
+  "description": "AI-SDLC: specialised agents per stage, human approval gates, parallel coders in worktrees and live status. Fork maintained by Yogeshwaran Magesh.",
+  "author": { "name": "Yogeshwaran Magesh (fork maintainer)", "url": "https://github.com/yogeshfromchennai" },
+  "homepage": "https://github.com/yogeshfromchennai/ai-sdlc",
+  "repository": "https://github.com/yogeshfromchennai/ai-sdlc",
+  "license": "MIT",
   "keywords": ["sdlc", "multi-agent", "workflow", "orchestration"]
 }

@@ -13,7 +13,9 @@ const COLOR: Record<string, [string, string]> = {
 };
 
 /** Tasks laid out left→right by dependency depth; tasks in one column can run in parallel. */
-export function TaskDag({ tasks, reviews }: { tasks: Task[]; reviews: Record<string, string> }) {
+export function TaskDag({ tasks, reviews, selected, select }: {
+  tasks: Task[]; reviews: Record<string, string>; selected?: string; select?: (task: string) => void;
+}) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const depth = new Map<string, number>();
   const d = (id: string, seen = new Set<string>()): number => {
@@ -34,7 +36,7 @@ export function TaskDag({ tasks, reviews }: { tasks: Task[]; reviews: Record<str
   const height = PAD * 2 + 18 + Math.max(...cols.map((c) => c.length)) * (H + GY) - GY;
 
   return (
-    <svg width={width} height={height} role="img" aria-label="Task dependency graph">
+    <svg width={width} height={height} role={select ? "group" : "img"} aria-label="Task dependency graph">
       <defs>
         <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M0,0 L10,5 L0,10 z" fill="var(--faint)" />
@@ -42,8 +44,8 @@ export function TaskDag({ tasks, reviews }: { tasks: Task[]; reviews: Record<str
       </defs>
       {cols.map((_, ci) => (
         <text key={ci} x={PAD + ci * (W + GX)} y={PAD + 10} fontSize="11" fill="var(--muted)">
-          {ci === 0 ? "Start now" : `Wave ${ci + 1}`}
-          {cols[ci].length > 1 ? ` · ${cols[ci].length} in parallel` : ""}
+          {`Depth ${ci + 1}`}
+          {cols[ci].length > 1 ? ` · ${cols[ci].length} independent` : ""}
         </text>
       ))}
       {tasks.flatMap((t) =>
@@ -63,10 +65,16 @@ export function TaskDag({ tasks, reviews }: { tasks: Task[]; reviews: Record<str
         const p = pos.get(t.id)!;
         const [fill, stroke] = COLOR[t.status] ?? COLOR.pending;
         const verdict = reviews[t.id];
-        const sub = `${statusLabel(t.status)}${t.attempts > 1 ? ` · try ${t.attempts}` : ""}${verdict ? ` · ${verdict === "APPROVE" ? "review ✓" : "changes asked"}` : ""}`;
+        const label = t.status === "failed" ? "Failed" : statusLabel(t.status);
+        const sub = `${label}${t.attempts > 1 ? ` · try ${t.attempts}` : ""}${verdict ? ` · ${verdict === "APPROVE" ? "review ✓" : "changes asked"}` : ""}`;
         return (
-          <g key={t.id} transform={`translate(${p.x},${p.y})`}>
-            <title>{`${t.id}: ${t.title}\n${t.branch}\nACs: ${t.acceptance.join(", ") || "–"}\nFiles: ${t.files.join(", ") || "–"}`}</title>
+          <g key={t.id} transform={`translate(${p.x},${p.y})`} role={select ? "button" : undefined}
+            tabIndex={select ? 0 : undefined} aria-pressed={select ? selected === t.id : undefined}
+            aria-label={`${t.id}: ${t.title}, ${sub}. Depends on ${t.deps.join(", ") || "nothing"}`}
+            onClick={() => select?.(t.id)} onKeyDown={e => {
+              if (select && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); select(t.id); }
+            }}>
+            <title>{select ? `${t.id}: ${t.title}` : `${t.id}: ${t.title}\n${t.branch}\nACs: ${t.acceptance.join(", ") || "–"}\nFiles: ${t.files.join(", ") || "–"}`}</title>
             <rect width={W} height={H} rx="8" fill={fill} stroke={stroke} strokeWidth="1.5"
               strokeDasharray={t.status === "pending" ? "4 3" : undefined} />
             <text x="10" y="20" fontSize="12.5" fontWeight="600" fill="var(--text)">

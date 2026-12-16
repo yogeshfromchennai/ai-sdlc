@@ -152,7 +152,7 @@ def commit_managed(root: Path, req: str, subject: str, force: bool = False) -> l
 def push(root: Path, branch: str, remote: str = "origin") -> str:
     """Push a work-item branch. Never a base branch: those change only through reviewed, human-merged PRs."""
     if not branch.startswith("sdlc/"):
-        raise GitError(f"Only work-item branches (sdlc/...) are pushed by Agentic SDLC, not '{branch}'")
+        raise GitError(f"Only work-item branches (sdlc/...) are pushed by AI-SDLC, not '{branch}'")
     if remote not in git(root, "remote").split():
         raise GitError(f"No git remote '{remote}'. Add one (e.g. `gh repo create --private --source . --remote {remote}`).")
     git(root, "push", "-q", "-u", remote, branch)

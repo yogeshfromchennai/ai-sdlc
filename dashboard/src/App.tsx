@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Item, type LiveAgent, type Metrics, type Project, type SdlcEvent } from "./api";
+import { api, type Item, type LiveAgent, type Metrics, type Project, type RunSection, type SdlcEvent } from "./api";
 import { Activity } from "./components/Activity";
 import { FileViewer } from "./components/FileViewer";
 import { Home } from "./components/Home";
@@ -12,14 +12,14 @@ import { LiveAgents } from "./components/LiveAgents";
 import { UsagePanel } from "./components/UsagePanel";
 import { Pipeline } from "./components/Pipeline";
 import { Settings } from "./components/Settings";
-import { ThemeSwitch } from "./components/ThemeSwitch";
-import { NotifyBell } from "./components/NotifyBell";
+import { currentView, Overview, Workspace, type View } from "./components/Workspace";
+import { JiraInbox } from "./components/JiraInbox";
+import { Connectors } from "./components/Connectors";
+import { AgentCenter, Analytics } from "./components/Operations";
 import * as notify from "./notify";
-import { Logo } from "./components/Logo";
-
-type View = "home" | "board" | "library" | "graph" | "settings";
 
 const hashId = () => (location.hash.match(/REQ-\d+/) ?? [null])[0];
+const hashSection = () => (["canvas", "context", "impact", "evidence"] as const).find(v => location.hash.endsWith(`/${v}`)) ?? "activity";
 
 export default function App({ user, onSignOut }: { user: string; onSignOut: () => void }) {
   const [project, setProject] = useState<Project | null>(null);
@@ -28,15 +28,17 @@ export default function App({ user, onSignOut }: { user: string; onSignOut: () =
   const [live, setLive] = useState<LiveAgent[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [selected, setSelected] = useState<string | null>(hashId());
+  const [section, setSection] = useState<RunSection>(hashSection);
+  const [jump, setJump] = useState(0);
   const [file, setFile] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [connected, setConnected] = useState(false);
   const [version, setVersion] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [error, setError] = useState("");
-  const [view, setView] = useState<View>(
-    hashId() || location.hash === "#board" ? "board" : location.hash === "#library" ? "library"
-      : location.hash === "#settings" ? "settings" : location.hash === "#graph" ? "graph" : "home");
+  const [view, setView] = useState<View>(hashId() ? "board" : currentView());
+  const [reference, setReference] = useState("");
+  const [message, setMessage] = useState("");
   const timer = useRef<number>();
 
   const refresh = useCallback(() => {
@@ -59,7 +61,7 @@ export default function App({ user, onSignOut }: { user: string; onSignOut: () =
 
   useEffect(() => {
     api.project().then(setProject, (e: Error) => setError(e.message));
-    api.events(500).then(setEvents, () => undefined);
+    api.events(500).then(setEvents, (e: Error) => setMessage(e.message));
     refresh();
     const es = new EventSource("/api/stream");
     es.onopen = () => setConnected(true);
@@ -75,77 +77,76 @@ export default function App({ user, onSignOut }: { user: string; onSignOut: () =
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     return () => {
       es.close();
+      window.clearTimeout(timer.current);
       window.clearInterval(poll);
       window.clearInterval(tick);
     };
   }, [refresh, soon]);
 
-  const select = (id: string | null) => {
-    setSelected(id);
-    history.replaceState(null, "", id ? `#${id}` : view === "board" ? "#board" : location.pathname);
-  };
+  useEffect(() => {
+    const route = () => {
+      if (location.hash === "#workspace-main") return;
+      setSelected(hashId()); setView(hashId() ? "board" : currentView());
+      setSection(hashSection());
+      setReference(""); setMessage(""); setFile(null);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", route);
+    return () => window.removeEventListener("hashchange", route);
+  }, []);
 
   const show = (v: View) => {
+    setSelected(null);
+    setReference("");
+    setMessage("");
     setView(v);
-    history.replaceState(null, "", v === "board" ? (selected ? `#${selected}` : "#board")
-      : v === "library" || v === "settings" || v === "graph" ? `#${v}` : location.pathname);
+    if (location.hash !== `#${v}`) history.pushState(null, "", `#${v}`);
+    window.scrollTo(0, 0);
   };
 
-  const openItem = (id: string) => {
+  const openItem = (id: string, notice = "", target: RunSection = "activity") => {
+    setMessage(notice);
     setView("board");
     setSelected(id);
-    history.replaceState(null, "", `#${id}`);
+    setSection(target);
+    const hash = `#${id}${target === "activity" ? "" : `/${target}`}`;
+    if (location.hash !== hash) history.pushState(null, "", hash);
     refresh();
-    // bring the item (and its live agent run) into view once the board has rendered it
-    window.setTimeout(() => document.getElementById("item-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 350);
+    window.scrollTo(0, 0);
   };
   notify.onOpen(openItem); // clicking a desktop notification opens its work item
 
-  const stack = project ? [...project.stack.languages, project.stack.framework].filter(Boolean).join(" · ") : "";
-
   return (
-    <div className="app">
-      <header className="top">
-        <div className="brand">
-          <Logo />Agentic SDLC <span>/ {project?.project.name ?? "…"}</span>
-        </div>
-        {project && <span className="chip">{project.project.type === "existing" ? "Existing code" : "New code"}</span>}
-        {stack && <span className="chip stack-chip">{stack}</span>}
-        <span className="spacer" />
-        <nav className="tabs">
-          <button className={view === "home" ? "on" : ""} onClick={() => show("home")}>Home</button>
-          <button className={view === "board" ? "on" : ""} onClick={() => show("board")}>Board</button>
-          <button className={view === "library" ? "on" : ""} onClick={() => show("library")}>Library</button>
-          <button className={view === "graph" ? "on" : ""} onClick={() => show("graph")}>Code graph</button>
-          <button className={view === "settings" ? "on" : ""} onClick={() => show("settings")}>Settings</button>
-        </nav>
-        {error && <span className="error">{error}</span>}
-        <span className="chip" title={connected ? "Receiving live events" : "Reconnecting to the event stream…"}>
-          <span className={`live-dot ${connected ? "on" : ""}`} />
-          {connected ? "Live" : "Offline"}
-        </span>
-        <NotifyBell />
-        <ThemeSwitch />
-        <button className="account" onClick={onSignOut} title={`Signed in as ${user}: click to sign out`}
-          aria-label={`Sign out ${user}`}>
-          <span className="account-name">{user}</span><span className="account-out">Sign out</span>
-        </button>
-      </header>
-
-      {view === "graph" ? <CodeGraphView /> : view === "settings" ? <Settings openFile={setFile} openLibrary={() => show("library")} /> : view === "library" ? <Library openFile={setFile} openSettings={() => show("settings")} /> : view === "home" ? <Home openItem={openItem} refresh={refresh} /> : <>
+    <Workspace {...{ view, show, items, project, connected, selected, user }} signOut={onSignOut} open={openItem}
+      follow={(id, target) => {
+        if (target === "approvals") show("approvals");
+        else { setJump(n => n + 1); openItem(id, "", target); }
+      }}>
+      {error && <p className="ws-note bad" role="alert">{error}</p>}
+      {message && <p className="ws-note" role="status">{message} <button className="link" onClick={() => setMessage("")}>Dismiss</button></p>}
+      {view === "graph" && <CodeGraphView />}
+      {view === "connectors" && <><h1>Integration settings</h1><Connectors /></>}
+      {view === "settings" && <Settings openFile={setFile} openLibrary={() => show("library")} />}
+      {view === "library" && <Library openFile={setFile} openSettings={() => show("settings")} />}
+      {view === "home" && <Home openItem={openItem} refresh={refresh} jira={ref => { show("jira"); setReference(ref); }}>
+        <Overview {...{ items, project, events, live, show }} open={openItem} />
+      </Home>}
+      {view === "jira" && <JiraInbox key={reference} reference={reference} items={items} open={openItem} settings={() => show("connectors")} manual={() => show("home")} />}
+      {view === "approvals" && <><h1>Approval inbox</h1><Inbox items={items} project={project} refresh={refresh} select={openItem} openFile={setFile} /></>}
+      {view === "agents" && <AgentCenter {...{ live, events, now }} open={openItem} settings={() => show("settings")} />}
+      {view === "analytics" && <Analytics {...{ items, metrics, live, version, events }} open={openItem} />}
+      {view === "board" && selected && <ItemDetail key={`${selected}/${section}/${jump}`} id={selected} section={section} project={project} version={version} openFile={setFile} select={openItem} refresh={refresh}
+        close={() => show("board")} approvals={() => show("approvals")} />}
+      {view === "board" && !selected && <>
+      <h1>Work items</h1>
       <Kpis items={items} metrics={metrics} live={live} />
 
       <div className="grid">
         <div className="col">
-          <Inbox items={items} project={project} refresh={refresh} select={select} />
-          {selected && (
-            <ItemDetail id={selected} project={project} version={version} openFile={setFile} select={select} refresh={refresh}
-              close={() => select(null)} />
-          )}
-          <Pipeline items={items} project={project} metrics={metrics} selected={selected} select={select} />
+          <Pipeline items={items} project={project} metrics={metrics} selected={selected} select={id => id && openItem(id)} />
         </div>
         <div className="col">
-          <LiveAgents live={live} now={now} select={select} />
+          <LiveAgents live={live} now={now} select={openItem} />
           <UsagePanel id={selected} version={version} />
           <Activity events={events} reqs={items.map((i) => i.id)} filter={filter} setFilter={setFilter} />
         </div>
@@ -153,6 +154,6 @@ export default function App({ user, onSignOut }: { user: string; onSignOut: () =
       </>}
 
       {file && <FileViewer path={file} onClose={() => setFile(null)} />}
-    </div>
+    </Workspace>
   );
 }

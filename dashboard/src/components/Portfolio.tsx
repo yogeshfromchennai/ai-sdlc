@@ -43,7 +43,7 @@ export function Portfolio() {
   return (
     <div className="app">
       <header className="top">
-        <div className="brand">Agentic SDLC <span>/ portfolio{org ? ` · ${org}` : ""}</span></div>
+        <div className="brand" title="Fork maintained by Yogeshwaran Magesh (@yogeshfromchennai)">AI-SDLC <span>/ portfolio{org ? ` · ${org}` : ""}</span></div>
         <span className="spacer" />
         <span className="chip">read-only · refreshes every 30 s</span>
       </header>

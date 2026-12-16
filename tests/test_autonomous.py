@@ -133,6 +133,12 @@ def test_real_cli_red_retry_review_handoff_and_human_gate(repo, monkeypatch, cap
     assert [c[0] for c in entries] == ["dev-coder", "dev-coder", "dev-code-reviewer"]
     assert len({c[2] for c in entries}) == 3 and entries[-1][4] == reply["revision"]
     assert reply["usage"]["tokens"] == 21
+    journal = autonomous.events.read(repo, req=REQ)
+    manifests = [e["context_manifest"] for e in journal if e["event"] == "loop_dispatch"]
+    assert len(manifests) == 3 and manifests[1]["previous"] and manifests[0]["graph"]
+    assert manifests[-1]["candidate"] == ["app.py"] and "VALUE =" not in json.dumps(manifests)
+    measured = [e for e in journal if e["event"] == "loop_usage"]
+    assert len(measured) == 3 and all(r["tokens"] == 7 and r["elapsed_seconds"] >= 0 for r in measured)
     assert "private test details" not in checkpoint(repo).read_text()
     item = state.load(repo, REQ)
     assert [a["action"] for a in item["tasks"][0]["log"]] == ["start", "fail", "start", "review", "done"]

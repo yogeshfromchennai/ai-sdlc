@@ -1,5 +1,5 @@
 {
-  "description": "Agentic SDLC: stream agent activity to .sdlc/events.jsonl for the status dashboard",
+  "description": "AI-SDLC: stream agent activity to .sdlc/events.jsonl for the status dashboard",
   "hooks": {
     "PreToolUse": [
       { "matcher": "Agent|Task", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}\"/hooks/emit_event.py", "timeout": 10 } ] },

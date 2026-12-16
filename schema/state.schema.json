@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "agentic-sdlc/state.schema.json",
-  "title": "Agentic SDLC work item (.sdlc/state/REQ-xxx.json)",
+  "title": "AI-SDLC work item (.sdlc/state/REQ-xxx.json)",
   "type": "object",
   "required": [
     "id",

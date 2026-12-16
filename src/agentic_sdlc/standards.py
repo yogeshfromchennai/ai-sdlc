@@ -1,6 +1,6 @@
 """Standards and skills the agents follow: coding standards, testing, security, API, git, review, docs, UI.
 
-Each standard is a Markdown file. By default it is Agentic SDLC's (or the company's, from org.yaml `templates:`),
+Each standard is a Markdown file. By default it is AI-SDLC's (or the company's, from org.yaml `templates:`),
 copied to `docs/standards/<name>.md` where the team can edit it. A project can point a standard at its own file
 instead, or add its own standards and Claude Code skills, in sdlc.config.yaml:
 
@@ -322,7 +322,7 @@ def similar(root: Path, cfg: dict[str, Any], title: str, content: str) -> dict[s
             return {"name": s["name"], "title": s["title"], "reason": f"it is word for word the same as {s['title']}"}
         default = s["name"] in BUILTIN and generate.template(f"standards/{s['name']}.md").strip()
         if default and body == default:
-            return {"name": s["name"], "title": s["title"], "reason": f"it is Agentic SDLC's default {s['title']}"}
+            return {"name": s["name"], "title": s["title"], "reason": f"it is AI-SDLC's default {s['title']}"}
     for s in resolve(root, cfg):
         if title and (norm(title) == norm(s["title"]) or (words(title) and words(title) <= words(s["title"] + " " + s["name"]))):
             return {"name": s["name"], "title": s["title"], "reason": f"you already have {s['title']}"}

@@ -1,5 +1,5 @@
 ---
-description: Create a new Agentic SDLC work item (REQ-xxx) of the right type — feature, change, bug or task — and its spec file.
+description: Create a new AI-SDLC work item (REQ-xxx) of the right type — feature, change, bug or task — and its spec file.
 argument-hint: "<title of the work>"
 ---
 

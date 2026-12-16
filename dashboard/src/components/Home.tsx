@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   agentTitle, api, homeApi, settingsApi, since, type Home as HomeData, type LastJob, type Link, type Proposal, type Run,
   type Started, type TeamLead, type WorkTypeName,
@@ -17,22 +17,13 @@ const POWER_EXAMPLE: Record<WorkTypeName, string> = {
   bug: "Listing expenses fails when the list is empty",
   task: "Upgrade FastAPI to the latest version",
 };
-const EXAMPLES = [
-  "Let users export their expenses as CSV",
-  "Expenses can be edited after they are recorded",
-  "Listing expenses fails when the list is empty",
-  "Upgrade FastAPI to the latest version",
-];
 const LEAD_TAG: Record<TeamLead["status"], string> = {
   ready: "Ready to serve you", working: "Working now", off: "Turned off", human: "Done by you",
 };
 
-function greeting(): string {
-  const h = new Date().getHours();
-  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
-}
-
-export function Home({ openItem, refresh }: { openItem: (id: string) => void; refresh: () => void }) {
+export function Home({ openItem, refresh, jira, children }: {
+  openItem: (id: string) => void; refresh: () => void; jira: (reference: string) => void; children: ReactNode;
+}) {
   const [data, setData] = useState<HomeData | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,7 +47,8 @@ export function Home({ openItem, refresh }: { openItem: (id: string) => void; re
   }, []);
 
   const ask = () => {
-    if (!text.trim()) return;
+    if (!text.trim() || busy) return;
+    if (/^(?:[a-z][a-z0-9_]*-\d+|https?:\/\/\S+\/browse\/\S+)$/i.test(text.trim())) return jira(text.trim());
     setBusy(true);
     setErr("");
     setStarted(null);
@@ -65,7 +57,6 @@ export function Home({ openItem, refresh }: { openItem: (id: string) => void; re
       .finally(() => setBusy(false));
   };
 
-  const first = data?.user.split(/\s+/)[0] ?? "";
   // stages without agents (other than Production, which is yours) are not team members yet
   const shown = data?.team.filter((t) => t.agents.length || t.status === "human") ?? [];
   const notYet = data?.team.filter((t) => !shown.includes(t)) ?? [];
@@ -75,37 +66,48 @@ export function Home({ openItem, refresh }: { openItem: (id: string) => void; re
 
   return (
     <div className="home">
-      <div className="top-row">
-      <section className="hero">
-        <div className="hero-kicker">{greeting()}{first ? `, ${first}` : ""} 👋</div>
-        <h1>Welcome to AI-native development</h1>
-        <p className="hero-sub">How may I help you today? Describe what you need; I'll work out what kind of work it is and
-          which agents should take it.</p>
+      <section className="intake">
+        <div className="ws-heading"><h1>Start work</h1>
+          <button className="link" onClick={() => jira("")}>Browse Jira inbox →</button></div>
         <div className="ask">
           <textarea
             ref={box}
             value={text}
-            rows={3}
-            placeholder="e.g. Let users export their expenses as CSV"
-            onChange={(e) => setText(e.target.value)}
+            rows={2}
+            disabled={busy || !!proposal}
+            aria-label="Jira key, link or work description"
+            placeholder="Paste a Jira key or link, or describe a task…"
+            onChange={(e) => { setText(e.target.value); setStarted(null); }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) ask();
             }}
           />
           <div className="ask-row">
-            <div className="examples">
-              {EXAMPLES.map((x) => (
-                <button key={x} className="example" onClick={() => { setText(x); box.current?.focus(); }}>{x}</button>
-              ))}
-            </div>
-            <button className="btn primary big" disabled={busy || !text.trim()} onClick={ask}>
-              {busy ? "Thinking…" : "Ask ⌘↵"}
+            <span className="muted">Review first. Nothing starts automatically.</span>
+            <button className="btn primary" disabled={busy || !text.trim() || !!proposal} onClick={ask}>
+              {busy ? "Reviewing…" : "Review work →"}
             </button>
           </div>
           {err && <div className="error">{err}</div>}
         </div>
       </section>
-      {data && (
+      {proposal && !started && (
+        <ProposalCard key={asked} text={text} proposal={proposal} team={data?.team ?? []} user={data?.user ?? ""} onCancel={() => setProposal(null)}
+          onStarted={(s) => {
+            setProposal(null);
+            setText("");
+            load();
+            refresh();
+            if (s.run || s.blockers?.length) openItem(s.req);
+            else setStarted(s);
+          }} />
+      )}
+      {started && <div className="ws-note" role="status">{started.req} created. {started.run_error}
+        {" "}<button className="link" onClick={() => openItem(started.req)}>Open work item →</button></div>}
+      {children}
+      <details className="ws-more"><summary>Repository, examples and team guide</summary>
+      <RepoCard />
+      {data && !proposal && !busy && (
         <section className="powers panel">
           <div className="team-head">
             <h2>What your AI team can do</h2>
@@ -161,39 +163,6 @@ export function Home({ openItem, refresh }: { openItem: (id: string) => void; re
               );
             })}
           </div></div>
-        </section>
-      )}
-
-      </div>
-
-      <RepoCard />
-
-      {proposal && !started && (
-        <ProposalCard key={asked} text={text} proposal={proposal} team={data?.team ?? []} user={data?.user ?? ""} onCancel={() => setProposal(null)}
-          onStarted={(s) => {
-            setProposal(null);
-            setText("");
-            load();
-            if (s.run || s.blockers?.length) openItem(s.req); // watch the agents, or see what they need first
-            else setStarted(s);
-          }} />
-      )}
-
-      {started && (
-        <section className="panel started">
-          <div className="started-head">
-            <span className="big-icon">{TYPE_ICONS[started.type]}</span>
-            <div>
-              <div className="started-title"><span className="mono">{started.req}</span> · {started.title}</div>
-              <div className="muted">
-                {started.run ? "The agents have started. You'll be asked to approve at each gate."
-                  : started.run_error ?? "Created. Start the agents when you're ready."}
-              </div>
-            </div>
-            <span className="spacer" />
-            <button className="btn" onClick={() => openItem(started.req)}>Open on the board →</button>
-          </div>
-          {started.run && <RunLog run={started.run} onClose={() => setStarted({ ...started, run: null })} />}
         </section>
       )}
 
@@ -257,6 +226,7 @@ export function Home({ openItem, refresh }: { openItem: (id: string) => void; re
           </div>
         </section>
       )}
+      </details>
       {demo && data && <Demo team={data.team} user={data.user} onClose={() => setDemo(false)} />}
     </div>
   );
@@ -359,7 +329,7 @@ function ResumeCard({ job, resumed, openItem, onResumed }: {
               (e: Error) => alert(e.message))}>▶ Resume (paused)</button>
           ) : job.running ? (
             <button className="btn primary" onClick={() => openItem(job.req)}>
-              <span className="dot-live pulse" /> Agents working · watch on the board
+              <span className="dot-live pulse" /> Agents working · open live run
             </button>
           ) : job.can_resume ? (
             <RunButton req={job.req} run={run} label="▶ Resume" onStarted={(r) => { onResumed(r); openItem(job.req); }} />

@@ -1,14 +1,17 @@
 {
   "name": "agentic-sdlc",
-  "description": "Agentic SDLC: AI agents run your software lifecycle, people approve every gate",
+  "description": "AI-SDLC by Yogeshwaran Magesh: AI agents run your software lifecycle, people approve every gate",
   "owner": {
-    "name": "Agentic SDLC"
+    "name": "Yogeshwaran Magesh"
   },
   "plugins": [
     {
       "name": "agentic-sdlc",
       "source": "./plugin",
-      "description": "Multi-agent AI-native SDLC framework"
+      "description": "AI-SDLC: multi-agent development with human approval gates",
+      "homepage": "https://github.com/yogeshfromchennai/ai-sdlc",
+      "repository": "https://github.com/yogeshfromchennai/ai-sdlc",
+      "license": "MIT"
     }
   ]
 }

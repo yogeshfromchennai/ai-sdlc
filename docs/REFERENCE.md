@@ -1,4 +1,4 @@
-# Agentic SDLC: reference
+# AI-SDLC: reference
 
 The full reference. For a quick start, see the [README](../README.md).
 
@@ -21,12 +21,12 @@ A multi-agent, AI-native SDLC for any repo. Specialised Claude Code agents do th
 
 ```bash
 # 1. The engine CLI (needs uv and Python 3.11+)
-uv tool install --editable /path/to/agentic-sdlc
+uv tool install --editable /path/to/ai-sdlc
 
 # 2. The plugin, from the local marketplace in this folder
-claude plugin marketplace add /path/to/agentic-sdlc
+claude plugin marketplace add /path/to/ai-sdlc
 claude plugin install agentic-sdlc@agentic-sdlc
-#   or for one session while developing:  claude --plugin-dir /path/to/agentic-sdlc/plugin
+#   or for one session while developing:  claude --plugin-dir /path/to/ai-sdlc/plugin
 ```
 
 ## Use it in a repo
@@ -83,7 +83,7 @@ sdlc retype REQ-003 change it works as specified   # human only, before Developm
 ## Using it across a company
 
 - **Versions.** The CLI and the plugin share one version (`sdlc --version`, now 0.7.0; see `CHANGELOG.md`). A project can pin what it needs with `requires: ">=0.7"` in `sdlc.config.yaml`; an older CLI then refuses to run and prints the upgrade command.
-- **Company policy: `org.yaml`** (example: `docs/org.example.yaml`). Projects point at it with `org: <path>` or `SDLC_ORG_CONFIG`. `defaults` are where projects start; `policy` is enforced on every load and can only be tightened by a project: required stages, minimum gate approvers, compliance frameworks, required engine checks, required check commands (e.g. a secret scanner), a maximum model tier, human-only environments, pull requests, and the oldest supported Agentic SDLC. The org's `templates/` folder sits between the packaged templates and each project's copies.
+- **Company policy: `org.yaml`** (example: `docs/org.example.yaml`). Projects point at it with `org: <path>` or `SDLC_ORG_CONFIG`. `defaults` are where projects start; `policy` is enforced on every load and can only be tightened by a project: required stages, minimum gate approvers, compliance frameworks, required engine checks, required check commands (e.g. a secret scanner), a maximum model tier, human-only environments, pull requests, and the oldest supported AI-SDLC. The org's `templates/` folder sits between the packaged templates and each project's copies.
 - **`sdlc doctor`** checks a repo's setup: versions and pins, plugin vs CLI, company policy and what it changed, git and GitHub, tools on PATH, required checks, customised templates, the Copilot export, the dashboard build.
 - **`sdlc portfolio`** summarises many projects (paths, or `projects:` in org.yaml): items per stage, gates waiting for people (oldest first), blocked items, open defects and release blockers, lead time, rework rate, AI cost. `--serve` opens the read-only portfolio dashboard.
 - How to publish, install, pin and onboard: `docs/DISTRIBUTION.md`.
@@ -105,7 +105,7 @@ The engine, state, templates, checks and dashboard do not depend on the AI tool.
 
 Generated files carry a marker; re-exporting never overwrites a file a team wrote. Copilot picks the model from its model picker; to pin models, map the tiers: `models: {copilot: {opus: "<Copilot model name>", sonnet: "...", haiku: "..."}}`.
 
-Differences to know: Copilot has no Agentic SDLC hooks, so live agent activity and usage tracking come only from Claude Code runs; the rules that matter are enforced by the engine and GitHub (human-only actions, production deploys, checks, PR statuses) and hold under both. The dashboard's "Run agents" button still starts Claude Code.
+Differences to know: Copilot has no AI-SDLC hooks, so live agent activity and usage tracking come only from Claude Code runs; the rules that matter are enforced by the engine and GitHub (human-only actions, production deploys, checks, PR statuses) and hold under both. The dashboard's "Run agents" button still starts Claude Code.
 
 ## Engine checks
 
@@ -216,7 +216,7 @@ components:
 - **Docs** cover the frontend too: component stories or README, the screen and route map, which frontend settings are public.
 - **QA** starts every component per tester (backend on its port, frontend on port + 100); a frontend component turns on the qa-ui-tester.
 
-Frontend and backend in **separate repos** are not linked yet: Agentic SDLC needs one git repo at its root (branches, worktrees and commits), so each repo runs its own work items. Until the tracker integration links them, create the item in both repos with the same title, design the API contract in the backend item, and point the frontend item's spec at it.
+Frontend and backend in **separate repos** are not linked yet: AI-SDLC needs one git repo at its root (branches, worktrees and commits), so each repo runs its own work items. Until the tracker integration links them, create the item in both repos with the same title, design the API contract in the backend item, and point the frontend item's spec at it.
 
 ## What a spec covers
 
@@ -237,7 +237,7 @@ The req-ambiguity-checker turns every empty section, untouched placeholder or un
 
 `sdlc trace REQ-001` writes `docs/rtm/REQ-001.md`: each AC → tasks → test files (tests are tagged `REQ-001 AC-3`), then the decision log (resolved and answered questions) and gate history. Development runs it before finishing and sends `must` ACs without tests back to the dev-test-writer.
 
-`sdlc templates` shows which of the repo's templates differ from Agentic SDLC's defaults; `sdlc templates --update spec.md` takes a newer default (commit your copy first).
+`sdlc templates` shows which of the repo's templates differ from AI-SDLC's defaults; `sdlc templates --update spec.md` takes a newer default (commit your copy first).
 
 ## What a design covers
 
@@ -298,11 +298,11 @@ Planning runs after the design is approved, for features and changes of size M/L
 
 With `integrations.pull_requests: true` (needs a GitHub remote and `gh auth login`), each work item gets **one pull request**, `sdlc/REQ-xxx` into `main`. Per-task review stays local (a PR per task would be noise); the PR is where people review.
 
-1. `sdlc pr REQ-001` commits the evidence, pushes **only** the work-item branch, and opens or updates the PR. Its body follows `.github/pull_request_template.md` (project-owned): why, what changed (code vs SDLC documents), how to test, checks, traceability, task reviews, tasks, risk and rollback, known limitations, and a reviewer checklist, with links to the spec, design, plan and handover on the branch. If the repo already has its own PR template, that one is kept and Agentic SDLC's evidence is added below it in a collapsed section.
+1. `sdlc pr REQ-001` commits the evidence, pushes **only** the work-item branch, and opens or updates the PR. Its body follows `.github/pull_request_template.md` (project-owned): why, what changed (code vs SDLC documents), how to test, checks, traceability, task reviews, tasks, risk and rollback, known limitations, and a reviewer checklist, with links to the spec, design, plan and handover on the branch. If the repo already has its own PR template, that one is kept and AI-SDLC's evidence is added below it in a collapsed section.
 2. **dev-pr-reviewer** reviews the whole PR (cross-task consistency, contract drift, completeness, risk) and posts line comments as a COMMENT review (`sdlc pr-review`).
 3. People review and comment on GitHub as usual.
 4. **dev-pr-responder** reads every open comment (`sdlc pr-comments`), turns each into a fix task or a reasoned reply, and after the fixes are built, reviewed and pushed, replies on each thread with the commit (`sdlc pr-reply`). It resolves only threads an agent opened; people resolve their own.
-5. **Draft until released, and status checks GitHub can enforce.** The PR opens as a **draft** with a `sdlc: <stage>` label. Agentic SDLC posts two commit statuses on its head commit, `Agentic SDLC / QA` and `Agentic SDLC / Release`: pending until that gate is approved (failure while QA has open release blockers, success when the stage is off). New code pushed after an approval sets the status back to pending; commits that touch only SDLC documents keep it. When both are green the PR becomes **ready for review** with `sdlc: ready to merge`. `sdlc github protect` (a person, in a terminal) makes the base branch require both statuses, merged with checks already required (`--no-enforce-admins` to let admins override, `--reviews N` to also require approvals). GitHub then disables Merge until QA and Release pass. Branch protection on **private** repositories needs GitHub Pro, Team or Enterprise; without it the draft state and statuses still show, but do not block merging. `integrations.draft_prs` / `status_checks: false` turn the parts off.
+5. **Draft until released, and status checks GitHub can enforce.** The PR opens as a **draft** with a `sdlc: <stage>` label. AI-SDLC posts two commit statuses on its head commit, `Agentic SDLC / QA` and `Agentic SDLC / Release`: pending until that gate is approved (failure while QA has open release blockers, success when the stage is off). New code pushed after an approval sets the status back to pending; commits that touch only SDLC documents keep it. When both are green the PR becomes **ready for review** with `sdlc: ready to merge`. `sdlc github protect` (a person, in a terminal) makes the base branch require both statuses, merged with checks already required (`--no-enforce-admins` to let admins override, `--reviews N` to also require approvals). GitHub then disables Merge until QA and Release pass. Branch protection on **private** repositories needs GitHub Pro, Team or Enterprise; without it the draft state and statuses still show, but do not block merging. `integrations.draft_prs` / `status_checks: false` turn the parts off.
 6. Only people approve and merge. The hook blocks models from `git push`, `gh pr merge`, `gh pr review --approve` and any other `gh` write; the engine refuses to finish Development while the PR is behind the branch.
 
 Agent comments start with a marker (`[agentic-sdlc · dev-pr-reviewer]`), because agents and people may share a GitHub account. GitHub does not let a PR's author approve it: if agents push with your account, a teammate approves on GitHub, or you approve the Development gate in the dashboard.
@@ -377,7 +377,7 @@ Implementation (stage 4) is covered by the Development stage above: there are no
 | Development | dev-test-writer (TDD) → dev-coder ×N in parallel worktrees → dev-code-reviewer per task → `sdlc check` → (dev-integration-verifier ∥ dev-doc-writer) → `sdlc handover` | branch `sdlc/REQ-xxx` with merged task branches, `.sdlc/reviews/`, `docs/dev/REQ-xxx/` (checks, verification, handover) | peer approval |
 | QA | (qa-functional-tester ∥ qa-security-tester ∥ qa-exploratory-tester ∥ qa-uat-tester ∥ qa-ui-tester if there is a UI) → qa-performance-tester → qa-defect-triager → fix loop | QA pack `docs/qa/REQ-xxx/`: five reports, defects.md, summary.md | QA sign-off |
 | Release | (rel-deploy-verifier ∥ rel-rollback-rehearser ∥ rel-notes-writer) → rel-readiness-checker, after `sdlc deploy <REQ> staging` | release pack `docs/release/REQ-xxx/`, `CHANGELOG.md` | release approval |
-| Production | **a person deploys**; Agentic SDLC shows the steps, records the deploy (`sdlc deployed`), tags the version, runs the smoke check | `docs/release/REQ-xxx/smoke-production.md` | on-call |
+| Production | **a person deploys**; AI-SDLC shows the steps, records the deploy (`sdlc deployed`), tags the version, runs the smoke check | `docs/release/REQ-xxx/smoke-production.md` | on-call |
 | CI/CD (off per item) | manual; the pipeline is set up once per project | | per config |
 | Monitoring and maintenance | **out of scope for now** (off by default; `docs/PARKED.md`, P5) | | |
 

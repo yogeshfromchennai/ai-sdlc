@@ -22,12 +22,15 @@ Imported keys are remembered in .sdlc/jira.json, so a story is imported once eve
 """
 
 import base64
+import hashlib
 import json
 import os
+import re
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -208,36 +211,112 @@ def _save_map(root: Path, m: dict[str, str]) -> None:
     os.replace(tmp, p)
 
 
-def sync(root: Path, cfg: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+@contextmanager
+def _import_lock(root: Path):
+    # The CLI, the dashboard poller and an explicit import share one key-to-item map.
+    folder = root / ".sdlc" / "run"
+    folder.mkdir(parents=True, exist_ok=True)
+    with _lock, (folder / "jira.lock").open("a+") as lock:
+        state.fcntl.flock(lock, state.fcntl.LOCK_EX)
+        yield
+
+
+def _known(root: Path) -> dict[str, str]:
+    known = _load_map(root)
+    for item in state.load_all(root):
+        key = (item.get("jira") or {}).get("key")
+        if key:
+            known.setdefault(key, item["id"])
+    return known
+
+
+def _key(j: dict[str, Any], value: str) -> str:
+    prefix = j["base_url"] + "/browse/"
+    key = value.strip()
+    if key.startswith(prefix):
+        key = key[len(prefix):].split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,15}", key):
+        raise JiraError("Use an issue key or a /browse/ link from the configured Jira site.")
+    return key.upper()
+
+
+def _preview(j: dict[str, Any], issue: dict[str, Any], known: dict[str, str]) -> dict[str, Any]:
+    f = issue["fields"]
+    key = _key(j, issue["key"])
+    kind = (f.get("issuetype") or {}).get("name") or "Story"
+    wtype = work_type(j, kind, f.get("labels"))
+    revision = hashlib.sha256(json.dumps([j["base_url"], wtype, issue["fields"]], sort_keys=True).encode()).hexdigest()
+    return {"key": key, "title": (f.get("summary") or "").strip() or key, "kind": kind, "type": wtype,
+            "description": adf_text(f.get("description")).strip()[:8000], "revision": revision,
+            "status": (f.get("status") or {}).get("name"), "priority": (f.get("priority") or {}).get("name"),
+            "assignee": (f.get("assignee") or {}).get("displayName"), "req": known.get(key)}
+
+
+def _selection(j: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    # Only a validated key can narrow the operator's query. Never fetch a submitted URL.
+    query = j["jql"]
+    # Skip quoted literals containing "order by"; only remove the sort clause.
+    for part in re.finditer(r'''\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|(\s+order\s+by\s+)''', query, re.I):
+        if part.group(1):
+            query = query[:part.start()]
+            break
+    rows = search({**j, "jql": f'({query}) AND key = "{key}"'}, 1)
+    if not rows or rows[0]["key"] != key:
+        raise JiraError("Story not found in the configured Jira query. Check the key or refresh the inbox.")
+    return rows
+
+
+def inbox(root: Path, cfg: dict[str, Any], reference: str = "") -> dict[str, Any]:
+    load_env_file(root)
+    j = settings(cfg)
+    _check(j)
+    key = _key(j, reference) if reference else ""
+    known = _known(root)
+    if key in known:
+        return {"stories": [], "existing": known[key]}
+    rows = _selection(j, key) if key else search(j, 101)
+    return {"stories": [_preview(j, issue, known) for issue in rows[:100]], "limited": len(rows) > 100}
+
+
+def sync(root: Path, cfg: dict[str, Any], dry_run: bool = False, *,
+         selected: str | None = None, revision: str | None = None) -> dict[str, Any]:
     """Import the stories in the JQL that have no work item yet. Returns what was imported and skipped."""
     from .cli import new_work  # cli imports many modules; import late to avoid a cycle
 
     load_env_file(root)
     j = settings(cfg)
     _check(j)
-    with _lock:
-        known = _load_map(root)
-        issues = search(j, int(j["max_per_sync"]) + len(known))
+    key = _key(j, selected) if selected is not None else None
+    with _import_lock(root):
+        known = _known(root)
+        if key is not None:
+            if key in known:
+                return {"existing": known[key]}
+            issues = _selection(j, key)
+            if _preview(j, issues[0], known)["revision"] != revision:
+                raise JiraError("This story changed. Refresh and review it again before importing.")
+        else:
+            issues = search(j, int(j["max_per_sync"]) + len(known))
         already = sum(1 for i in issues if i["key"] in known)
-        fresh = [i for i in issues if i["key"] not in known][: int(j["max_per_sync"])]
+        fresh = [i for i in issues if i["key"] not in known][:1 if key else int(j["max_per_sync"])]
         imported, failed = [], []
         for issue in fresh:
             f = issue.get("fields") or {}
             key, summary = issue["key"], (f.get("summary") or "").strip() or issue["key"]
+            if key in known:
+                continue
             wtype = work_type(j, (f.get("issuetype") or {}).get("name", "Story"), f.get("labels"))
             if dry_run:
                 imported.append({"key": key, "title": summary, "type": wtype})
                 continue
+            link = {"key": key, "url": f"{j['base_url']}/browse/{key}", "status": (f.get("status") or {}).get("name"),
+                    "issuetype": (f.get("issuetype") or {}).get("name")}
             try:
                 made = new_work(root, cfg, f"{key}: {summary}", wtype, [], request_text(j, issue), f"Jira {key}",
-                                via="through the Jira intake")
+                                via="through the Jira intake", jira=link)
             except state.StateError as e:
                 failed.append({"key": key, "error": str(e)})
                 continue
-            with state.edit(root, made["req"]) as it:
-                it["jira"] = {"key": key, "url": f"{j['base_url']}/browse/{key}",
-                              "status": (f.get("status") or {}).get("name"),
-                              "issuetype": (f.get("issuetype") or {}).get("name")}
             known[key] = made["req"]
             _save_map(root, known)
             events.emit(root, "jira_imported", req=made["req"], source="jira", by=f"Jira {key}",

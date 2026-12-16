@@ -1,8 +1,11 @@
-# Agentic SDLC
+# AI-SDLC by Yogeshwaran Magesh
+
+This MIT-licensed fork is maintained by [Yogeshwaran Magesh (@yogeshfromchennai)](https://github.com/yogeshfromchennai).
+The original copyright and permission notice are in [LICENSE](LICENSE).
 
 **AI agents run your software lifecycle. People approve every gate.**
 
-Agentic SDLC turns a request like *"Let users export their expenses as CSV"* into reviewed, tested, released
+AI-SDLC turns a request like *"Let users export their expenses as CSV"* into reviewed, tested, released
 software, in any repo, new or existing. A team of specialised Claude Code agents does the work at each stage
 (requirements, design, planning, development, QA, release). An orchestrator directs them. You approve each stage,
 and you, never an agent, take it to production.
@@ -25,9 +28,6 @@ You ask  →  Requirements  →  Design  →  Planning  →  Development  →  Q
 
 ![The dashboard's Home: describe what you need, see what your AI team can do, pick up where you left off](docs/images/home.png)
 
-**See it working:** [agentic-sdlc-demo](https://github.com/vks-app-dev/agentic-sdlc-demo) is a small app with
-finished work items you can explore, and requests ready to try.
-
 ## Quick start
 
 You need [Claude Code](https://claude.com/claude-code), [uv](https://docs.astral.sh/uv/), git, and optionally
@@ -36,11 +36,13 @@ the GitHub CLI (`gh`) for pull requests.
 **1. Install once per machine**
 
 ```bash
-uv tool install git+https://github.com/vks-app-dev/agentic-sdlc@v0.9.2   # the `sdlc` command
-claude plugin marketplace add vks-app-dev/agentic-sdlc                    # the agents
+uv tool install "git+https://github.com/yogeshfromchennai/ai-sdlc@main"
+claude plugin marketplace add yogeshfromchennai/ai-sdlc
 claude plugin install agentic-sdlc@agentic-sdlc
 sdlc --version
 ```
+
+The package, marketplace, plugin namespace and MCP server retain the `agentic-sdlc` identifier for compatibility.
 
 **2. Set up a repo (existing or new)**
 
@@ -66,14 +68,46 @@ Your code is not changed.
 sdlc dashboard          # opens http://127.0.0.1:8765
 ```
 
-On **Home**, describe what you need. Agentic SDLC sorts it into a feature, change, bug or task and shows which
-agents will work on it and where you approve. Press **Create and start the agents**, then watch it on the
-**Board**. In Claude Code you can do the same with `/agentic-sdlc:sdlc-new "title"` and
+On **Home**, describe a task or paste a Jira key or configured site's `/browse/KEY-123` link. Review the
+workflow before starting agents. Manual work does not need Jira. **Jira inbox** lists the first 100 matches
+from `integrations.jira.jql` when `integrations.tracker` is `jira`. Configure the site in `sdlc.config.yaml`
+and credentials in **Connectors**. A key lookup searches within that query. **Import only** creates one local
+item; **Import & start agents** also requests a run, subject to the existing blockers and human gates.
+Already imported stories open the existing item. The configured background poller is independent: set
+`integrations.jira.poll_minutes` to `0` before launching the dashboard for manual-only intake.
+
+Use **Work items** or Ctrl+K to open a **Live run**. Select a role to filter activity, drag the divider or use
+its arrow keys to resize, and open **Impact** for observed edits (not inferred dependencies). **Approvals**
+keeps evidence and human decisions together. **Analytics** shows recorded checks, not a live Jenkins feed.
+In Claude Code you can start manual work with `/agentic-sdlc:sdlc-new "title"` and
 `/agentic-sdlc:sdlc-run REQ-001`.
+
+**Factory Copilot** is read-only. Choose a work item to ask about blockers, edits, checks, usage, graph
+status or next steps. Local answers use the dashboard server only. History is in memory, per item, until
+you clear it, reload or sign out. To offer natural-language answers, the operator sets
+`SDLC_FACTORY_PROVIDER=copilot` or `SDLC_FACTORY_PROVIDER=claude` in the dashboard process environment
+and configures that trusted [CLI adapter](docs/autonomous-loop.md). Restart the dashboard. Each question
+defaults to local. Opting in sends only that question and compact workflow facts (status, counts, Jira
+presence, graph freshness and usage), not prior turns, titles, paths, files or logs. Never enter secrets.
+Calls can incur provider charges, time out after 30 seconds and do not draw on the development loop's budget.
+Generated answers can be wrong; check the linked evidence. Only existing controls can act on a suggestion.
+
+In **Live run → Canvas**, select a stage, role or task to see its evidence. Steps and arrows describe the
+plan, not actual concurrency. **Timeline** shows recorded events. **Context → Preview** lists possible
+stage inputs and task scope. **Recorded** shows observed reads and the names assembled for loop calls
+since this update, not model reasoning or proof of consumption. Observations use the latest 2,000 item
+events. Estimates and metered totals may overlap. Branch graph status compares the local branch tip with
+the last recorded Potpie update; opening this view does not query or refresh the graph.
+
+When the autonomous loop is enabled and idle, **Pin** includes one recorded, approved, item-specific
+design workstream or planning appendix (up to 8,000 characters) in subsequent development loop contexts.
+The choice is shared by this checkout, persists in `.sdlc/run/context/`, and is checked again at assembly.
+A changed or ineligible pin pauses execution. Review it again or **Exclude** it. This never removes
+mandatory inputs or changes the normal stage plan.
 
 ## A look around
 
-**Watch the agents work.** The Live view puts the orchestrator in the centre and every stage around it. The stage
+**Watch the agents work.** The Stage hub puts the orchestrator in the centre and every stage around it. The stage
 in focus shows its sub-agents step by step: who is working, what they are doing, and who is waiting.
 
 ![Live view: the orchestrator directing each stage, the development lead's sub-agents at work](docs/images/board-live.png)
@@ -98,7 +132,7 @@ version, or add a new standard or skill for the agents you choose.
 | --- | --- |
 | `sdlc` command | The engine: config, work-item state, gates, the task plan, checks, pull requests, releases. Agents and people both use it, and it refuses human-only actions from agents. |
 | Claude Code plugin | The agents, the `/agentic-sdlc:*` commands and hooks that record what every agent does. |
-| Dashboard | The web app (`sdlc dashboard`): Home, Board with live and summary views, and a Library of standards and templates. |
+| Dashboard | The web app (`sdlc dashboard`): Jira and manual intake, live runs, approvals, agents, analytics and a library of standards, skills and templates. |
 
 **Work types**
 
@@ -131,7 +165,7 @@ GitHub Copilot users can run the same agents through the `sdlc mcp` server; see 
 
 ## Status and contributing
 
-Early (0.x): it works end to end on real projects, but expect changes. Issues and pull requests are welcome. Run
+Early (0.x): expect changes. [Issues](https://github.com/yogeshfromchennai/ai-sdlc/issues) and pull requests are welcome. Run
 `uv sync --extra dev && uv run pytest` before opening one, and `cd dashboard && npm ci && npm run build` if you
 change the UI.
 

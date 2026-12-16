@@ -1,5 +1,5 @@
 ---
-description: Set up Agentic SDLC in this repo — scan the code, interview the developer about stack, tools and gates, then generate sdlc.config.yaml, CLAUDE.md rules, templates and permissions.
+description: Set up AI-SDLC in this repo — scan the code, interview the developer about stack, tools and gates, then generate sdlc.config.yaml, CLAUDE.md rules, templates and permissions.
 argument-hint: "[path]"
 ---
 

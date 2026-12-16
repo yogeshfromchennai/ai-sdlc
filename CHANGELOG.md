@@ -1,6 +1,6 @@
 # Changelog
 
-Agentic SDLC follows semantic versioning. The CLI (`sdlc`) and the Claude Code plugin are released together with the
+AI-SDLC follows semantic versioning. The CLI (`sdlc`) and the Claude Code plugin are released together with the
 same version; `sdlc doctor` warns when they differ.
 
 ## [Unreleased]
@@ -81,8 +81,8 @@ First public release, under the new name **Agentic SDLC** (was SDLC Pilot). The 
 - Renamed to Agentic SDLC: package `agentic-sdlc`, plugin `agentic-sdlc` (slash commands `/agentic-sdlc:*`), PR
   statuses `Agentic SDLC / QA` and `Agentic SDLC / Release`. Projects set up before keep working: old CLAUDE.md
   sections, PR templates, handovers, PR comments and agent names are still recognised.
-- The package carries the Claude Code plugin, so `uv tool install git+https://github.com/vks-app-dev/agentic-sdlc`
-  works on any machine without a source checkout. The marketplace is now `agentic-sdlc`.
+- The package carries the Claude Code plugin, so installing the CLI with `uv tool install` no longer
+  requires a local source checkout. The marketplace is now `agentic-sdlc`.
 - Agents read and search files with their own tools and run one allowed command at a time, so unattended runs
   are not refused; the package manager's dependency commands (e.g. `uv lock`) are allowed.
 

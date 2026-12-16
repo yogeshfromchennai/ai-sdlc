@@ -152,9 +152,9 @@ def _agent_help(root: Path, req: str) -> str | None:
 HELP_RULES: tuple[tuple[str, list[str]], ...] = (
     (r"denied|not allowed|permission", [
         "The agents tried a command they are not allowed to run in an unattended run.",
-        "Agentic SDLC now tells agents to read files with their own tools and to run one allowed command at a time, "
+        "AI-SDLC now tells agents to read files with their own tools and to run one allowed command at a time, "
         "so this usually does not happen again: press ▶ Run agents again.",
-        "If it is refused again, the exact command is shown here: tell whoever maintains Agentic SDLC, or do that "
+        "If it is refused again, the exact command is shown here: tell whoever maintains AI-SDLC, or do that "
         "step yourself in a terminal, then run the agents again."]),
     (r"worktree|checked out|locked", [
         "An agent's working copy was left behind: use “Free it” in the list above if it is shown.",

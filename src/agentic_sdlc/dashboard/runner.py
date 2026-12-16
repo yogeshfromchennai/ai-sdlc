@@ -350,7 +350,7 @@ _HINTS = (
     ("oauth", "Claude Code's sign-in has expired: use “Sign in again”, then run the agents again."),
     ("credit balance", "The Anthropic account has no credit left."),
     ("rate limit", "Claude Code hit a rate or usage limit; try again later."),
-    ("unknown command", "Claude Code could not find /sdlc-run: the Agentic SDLC plugin did not load (check SDLC_PLUGIN_DIR)."),
+    ("unknown command", "Claude Code could not find /sdlc-run: the AI-SDLC plugin did not load (check SDLC_PLUGIN_DIR)."),
 )
 
 

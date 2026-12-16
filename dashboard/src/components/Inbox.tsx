@@ -4,7 +4,9 @@ import { TypeBadge } from "./Status";
 import { QuestionsPanel } from "./QuestionsPanel";
 import type { Questions } from "../api";
 
-function GateCard({ item, stageTitle, onDone, onOpen }: { item: Item; stageTitle: string; onDone: () => void; onOpen: () => void }) {
+function GateCard({ item, stageTitle, onDone, onOpen, openFile }: {
+  item: Item; stageTitle: string; onDone: () => void; onOpen: () => void; openFile: (path: string) => void;
+}) {
   const st = item.stages[item.current_stage!];
   const [comment, setComment] = useState("");
   const [qs, setQs] = useState<Questions | null>(null);
@@ -45,12 +47,12 @@ function GateCard({ item, stageTitle, onDone, onOpen }: { item: Item; stageTitle
       <div className="title">{item.title}</div>
       {st.summary && <div className="summary">{st.summary}</div>}
       <div className="actions" style={{ marginTop: 0, marginBottom: 8 }}>
-        <button className="link" onClick={onOpen}>
-          Review {st.artifacts.length} file{st.artifacts.length === 1 ? "" : "s"} →
-        </button>
+        {st.artifacts.map(path => <button key={path} className="link" onClick={() => openFile(path)}>{path}</button>)}
+        <button className="link" onClick={onOpen}>Open work item →</button>
       </div>
       <QuestionsPanel req={item.id} compact onChanged={setQs} onSentBack={() => { onDone(); onOpen(); }} />
       <textarea
+        aria-label={`Decision comment for ${item.id}`}
         placeholder="Comment (required to send back): what should change?"
         value={comment}
         onChange={(e) => setComment(e.target.value)}
@@ -72,15 +74,22 @@ function GateCard({ item, stageTitle, onDone, onOpen }: { item: Item; stageTitle
   );
 }
 
-export function Inbox({ items, project, refresh, select }: { items: Item[]; project: Project | null; refresh: () => void; select: (id: string) => void }) {
+export function Inbox({ items, project, refresh, select, openFile }: {
+  items: Item[]; project: Project | null; refresh: () => void; select: (id: string) => void; openFile: (path: string) => void;
+}) {
   const waiting = items.filter((i) => i.current_stage && i.stages[i.current_stage].status === "awaiting_approval");
   const blocked = items.flatMap((i) => i.tasks.filter((t) => t.status === "blocked").map((t) => ({ item: i, task: t })));
   const [pending, setPending] = useState<PendingRequest[]>([]);
   const [held, setHeld] = useState<{ req: string; title: string; type: WorkTypeName; blockers: Blocker[] }[]>([]);
   const [pErr, setPErr] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    api.pending().then(setPending, () => undefined);
-    fixApi.all().then(setHeld, () => undefined);
+    let current = true;
+    Promise.all([api.pending(), fixApi.all()]).then(([requests, blockers]) => {
+      if (current) { setPending(requests); setHeld(blockers); setLoadError(""); setReady(true); }
+    }, (e: Error) => { if (current) setLoadError(e.message); });
+    return () => { current = false; };
   }, [items]);
   const decide = async (p: PendingRequest, ok: boolean) => {
     try {
@@ -99,8 +108,9 @@ export function Inbox({ items, project, refresh, select }: { items: Item[]; proj
       <h2>
         Waiting for you <span className="count">{total}</span>
       </h2>
+      {loadError && <p role="alert" className="ws-note bad">Could not refresh confirmation requests and blockers: {loadError}</p>}
       {total === 0 ? (
-        <div className="empty">Nothing needs a decision. Agents are working or idle.</div>
+        <div className="empty">{loadError ? "Some decisions may be missing." : ready ? "Nothing needs a decision." : "Loading decisions…"}</div>
       ) : (
         <div className="body">
           {pending.map((p) => (
@@ -137,19 +147,8 @@ export function Inbox({ items, project, refresh, select }: { items: Item[]; proj
             </div>
           ))}
           {waiting.map((i) => (
-            <GateCard key={i.id} item={i} stageTitle={stageTitle(project, i, i.current_stage!)} onDone={refresh}
-              onOpen={() => {
-                select(i.id);
-                // open the item and take the person to the files waiting for review
-                window.setTimeout(() => {
-                  const el = document.getElementById("item-files");
-                  if (!el) return;
-                  el.scrollIntoView({ behavior: "smooth", block: "center" });
-                  el.classList.remove("flash");
-                  void el.offsetWidth;
-                  el.classList.add("flash");
-                }, 400);
-              }} />
+            <GateCard key={`${i.id}-${i.current_stage}-${i.stages[i.current_stage!].awaiting_since}`} item={i}
+              stageTitle={stageTitle(project, i, i.current_stage!)} onDone={refresh} openFile={openFile} onOpen={() => select(i.id)} />
           ))}
           {blocked.map(({ item, task }) => (
             <div className="card blocked" key={`${item.id}/${task.id}`}>
