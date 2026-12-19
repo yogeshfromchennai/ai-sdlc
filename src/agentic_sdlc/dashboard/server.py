@@ -5,6 +5,7 @@ Run with `sdlc dashboard`. Binds to localhost only: approving a gate from the UI
 
 import asyncio
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -12,9 +13,9 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictBool
 
-from .. import (assistant, blockers, config, events, generate, gitops, human, questions, release, repo, settings,
+from .. import (assistant, autonomous, blockers, config, events, generate, gitops, human, questions, release, repo, settings,
                standards, state, usage)
 from ..cli import _who, new_work, run_human
 from ..cli import defect as defect_item
@@ -22,11 +23,28 @@ from ..stages import STAGES, WORK_TYPES
 from ..paths import plugin_dir
 from .auth import COOKIE, REMEMBER_SECONDS, Auth, AuthError
 from .runner import Runner, auth_status, start_login
+from . import evidence, factory
 
 STATIC = Path(__file__).parent / "static"
 READABLE = {".md", ".json", ".yaml", ".yml", ".txt", ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs",
             ".java", ".kt", ".rb", ".sql", ".toml", ".css", ".html", ".sh"}
 MAX_FILE = 512 * 1024
+
+
+class FactoryQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=600)
+    use_provider: StrictBool = False
+
+
+class PinChoice(BaseModel):
+    choice: str | None
+    digest: str | None = None
+
+
+class StoryImport(BaseModel):
+    key: str
+    revision: str
+    run: StrictBool
 
 
 class Decision(BaseModel):
@@ -183,7 +201,7 @@ def metrics(items: list[dict[str, Any]], evs: list[dict[str, Any]]) -> dict[str,
 
 
 def create_app(root: Path) -> FastAPI:
-    app = FastAPI(title="Agentic SDLC dashboard")
+    app = FastAPI(title="AI-SDLC dashboard")
     signin = Auth()
     app.state.auth = signin
     OPEN = {"/api/mode", "/api/auth/status", "/api/auth/login", "/api/auth/setup", "/api/auth/logout"}
@@ -248,6 +266,12 @@ def create_app(root: Path) -> FastAPI:
 
     from .. import jira
 
+    def person(request: Request) -> None:
+        """Human actions need the dashboard's per-launch token and a same-origin browser request."""
+        if not human.from_browser({k.lower(): v for k, v in request.headers.items()}):
+            raise HTTPException(403, "This is a human decision: use the dashboard page in your browser, "
+                                     "or `sdlc ...` in a terminal.")
+
     def jira_autostart(req: str) -> None:
         try:
             runner.start(req)
@@ -261,7 +285,7 @@ def create_app(root: Path) -> FastAPI:
         """Jira intake: settings (no secrets), credentials present or not, imported keys, last poll."""
         return jira.status(root, cfg())
 
-    @app.post("/api/jira/sync")
+    @app.post("/api/jira/sync", dependencies=[Depends(person)])
     def jira_sync(dry_run: bool = False) -> dict[str, Any]:
         """Pull new stories now instead of waiting for the next poll."""
         if not jira.enabled(cfg()):
@@ -295,22 +319,49 @@ def create_app(root: Path) -> FastAPI:
                                | {"agents": {st: [a.agent for a in steps] for st, steps in WORK_TYPES[n].steps.items()}}
                                for n in WORK_TYPES]}
 
-    def person(request: Request) -> None:
-        """Human actions come from the dashboard page in a browser: its per-launch token and a same-origin
-        request. An agent calling the API with curl gets 403, under any AI tool."""
-        if not human.from_browser({k.lower(): v for k, v in request.headers.items()}):
-            raise HTTPException(403, "This is a human decision: use the dashboard page in your browser, "
-                                     "or `sdlc ...` in a terminal.")
-
     def running() -> set[str]:
         """Items with agents at work: started from the dashboard, or seen working through the hooks (e.g. a run
         started in a terminal), so their tasks are not mistaken for abandoned ones."""
         return ({r["req"] for r in runner.list() if r["status"] == "running"}
                 | {a["req"] for a in live_agents(events.read(root)) if a.get("req")})
 
+    def intake_config() -> dict[str, Any]:
+        c = cfg()
+        if not jira.enabled(c):
+            raise HTTPException(409, "Jira intake is off. Set integrations.tracker to jira.")
+        return c
+
+    @app.get("/api/jira/inbox")
+    def jira_inbox(reference: str = Query("", max_length=1024)) -> dict[str, Any]:
+        try:
+            return jira.inbox(root, intake_config(), reference)
+        except (jira.JiraError, TimeoutError) as e:
+            raise HTTPException(502, str(e) if isinstance(e, jira.JiraError) and not e.__cause__
+                                else "Jira lookup failed. Check the connector and configured query.") from e
+
+    @app.post("/api/jira/import", dependencies=[Depends(person)])
+    def import_story(body: StoryImport) -> dict[str, Any]:
+        c = intake_config()
+        try:
+            result = jira.sync(root, c, selected=body.key, revision=body.revision)
+        except (jira.JiraError, TimeoutError) as e:
+            raise HTTPException(409, str(e) if isinstance(e, jira.JiraError) and not e.__cause__
+                                else "Jira could not confirm the story. Refresh and retry.") from e
+        if "existing" in result:
+            return {"req": result["existing"], "existing": True}
+        if result["failed"]:
+            raise HTTPException(409, result["failed"][0]["error"])
+        req = result["imported"][0]["req"]
+        if body.run:
+            try:
+                run_agents(req)
+            except HTTPException as e:
+                return {"req": req, "run_error": e.detail}
+        return {"req": req, "existing": False}
+
     @app.get("/api/home")
     def home() -> dict[str, Any]:
-        """The welcome page: who is here, the agent team and the last unfinished job."""
+        """Workspace roles, workflow plans and last unfinished job."""
         c = cfg()
         plugin = plugin_dir()
         return {"user": _who(), "project": c["project"]["name"],
@@ -552,6 +603,7 @@ def create_app(root: Path) -> FastAPI:
         c = cfg()
         wt = config.work_type(c, state.item_type(it))
         return {**it, "type": wt["name"], "reviews": reviews, "pr": it.get("pr"), "deployments": it.get("deployments", []),
+                "loop": autonomous.dashboard_summary(root, c, it),
                 "smoke": it.get("smoke", []), "next": state.next_action(root, c, req),
                 "run": run.public() if run else None, "stage_titles": wt["stage_titles"],
                 "can_retype": it["stages"]["development"]["status"] in (state.PENDING, state.SKIPPED),
@@ -568,6 +620,48 @@ def create_app(root: Path) -> FastAPI:
                            "default": c["stages"]["development"].get("parallel_coders", 1),
                            "max": state.MAX_PARALLEL_CODERS},
                 "doc_format": generate.doc_format(root, req), "doc_format_own": it.get("format") in generate.FORMATS}
+
+    def scoped_item(req: str) -> dict:
+        if not re.fullmatch(r"REQ-[0-9]{1,12}", req):
+            raise HTTPException(404, "Unknown work item")
+        it = guard(state.load, root, req)
+        if it["id"] != req:
+            raise HTTPException(409, "Work item identity mismatch")
+        return it
+
+    @app.get("/api/factory")
+    def factory_mode() -> dict:
+        return {"provider": factory.provider()}
+
+    @app.post("/api/items/{req}/ask", dependencies=[Depends(person)])
+    def ask_factory(req: str, body: FactoryQuestion) -> dict:
+        it = scoped_item(req)
+        if not body.question.strip():
+            raise HTTPException(422, "Enter a work-item question.")
+        last = next((r["status"] for r in runner.list() if r["req"] == req), None)
+        try:
+            return guard(factory.answer, root, cfg(), it, events.read(root, req=req), req in running(), last,
+                         body.question.strip(), body.use_provider)
+        except ValueError as e:
+            raise HTTPException(409, "Provider disabled or invalid input. Remove sensitive values and try locally.") from e
+
+    @app.get("/api/items/{req}/context")
+    def context_preview(req: str) -> dict:
+        return evidence.inspect(root, cfg(), scoped_item(req), events.read(root, req=req))
+
+    @app.post("/api/items/{req}/context", dependencies=[Depends(person)])
+    def context_preference(req: str, body: PinChoice) -> dict:
+        it = scoped_item(req)
+        if req in running() or any(t["status"] in ("running", "in_review") for t in it["tasks"]):
+            raise HTTPException(409, "Wait for active work to stop before changing context.")
+        if body.choice is not None and (it["status"] == "done" or it["stages"]["development"]["status"]
+                                        not in ("pending", "in_progress", "blocked")):
+            raise HTTPException(409, "Development is not accepting optional inputs.")
+        try:
+            autonomous.save_context_pin(root, cfg(), it, body.choice, body.digest)
+        except (autonomous.Pause, OSError, UnicodeError) as e:
+            raise HTTPException(409, "Reference unavailable or changed. Refresh Context Explorer.") from e
+        return {"saved": True}
 
     @app.get("/api/items/{req}/live")
     def item_live(req: str, stage: str | None = None) -> dict[str, Any]:
@@ -990,7 +1084,7 @@ def create_portfolio_app(paths: list[Path]) -> FastAPI:
     """Read-only dashboard across projects: the same UI, in portfolio mode."""
     from .. import portfolio
 
-    app = FastAPI(title="Agentic SDLC portfolio")
+    app = FastAPI(title="AI-SDLC portfolio")
 
     @app.get("/api/mode")
     def mode() -> dict[str, Any]:

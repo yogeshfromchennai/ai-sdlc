@@ -24,7 +24,7 @@ server = FastMCP(
     "agentic-sdlc",
     log_level="WARNING",
     instructions=(
-        "Agentic SDLC runs a work item (REQ-xxx) through Requirements, Design, Planning, Development, QA and Release "
+        "AI-SDLC runs a work item (REQ-xxx) through Requirements, Design, Planning, Development, QA and Release "
         "with specialised agents and human gates. Call `next_action` to see what to do, act on it, and record "
         "progress with these tools. Gates, work-type changes, skips, defect deferrals and production deploys are "
         "human decisions: use `request_human_decision` and tell the person, never try to work around it."),
@@ -300,7 +300,7 @@ def request_human_decision(action: str, req: str, comment: str = "", value: str 
 def sdlc_run(req: str) -> str:
     """The orchestrator playbook for one work item: run its current stage's agents until a human gate."""
     body = PLAYBOOK.read_text().split("---", 2)[-1] if PLAYBOOK.exists() else ""
-    return (f"Work item: {req}. Use the Agentic SDLC MCP tools for every `sdlc` command below (next_action for "
+    return (f"Work item: {req}. Use the AI-SDLC MCP tools for every `sdlc` command below (next_action for "
             f"`sdlc next`, start_stage for `sdlc start`, and so on).\n\n" + body.replace("$0", req)
             .replace("$ARGUMENTS", req))
 

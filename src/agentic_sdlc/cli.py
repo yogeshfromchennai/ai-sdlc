@@ -75,10 +75,11 @@ def _links_text(links: list[dict[str, str]]) -> str:
 
 
 def new_work(root: Path, cfg: dict[str, Any], title: str, wtype: str, links: list[dict[str, str]],
-             request: str = "", by: str = "", fmt: str | None = None, via: str = "in the dashboard") -> dict[str, Any]:
+             request: str = "", by: str = "", fmt: str | None = None, via: str = "in the dashboard",
+             *, jira: dict[str, Any] | None = None) -> dict[str, Any]:
     """A new work item and its spec. Used by the CLI and the dashboard (`request`: the words it was asked in;
     `fmt`: short or long documents for this item, else documents.format in sdlc.config.yaml)."""
-    item = state.new_item(root, cfg, title, wtype, links)
+    item = state.new_item(root, cfg, title, wtype, links, jira=jira)
     if fmt:
         if fmt not in generate.FORMATS:
             raise state.StateError(f"Unknown format '{fmt}'. Valid: {', '.join(generate.FORMATS)}")
@@ -272,7 +273,7 @@ def cmd_github_protect(a: argparse.Namespace) -> None:
         if "Upgrade to GitHub Pro" in str(e) or "403" in str(e):
             raise state.StateError(
                 "GitHub refused: branch protection on a private repository needs GitHub Pro, Team or Enterprise "
-                "(or a public repository). Draft PRs and the Agentic SDLC status checks still work; they just "
+                "(or a public repository). Draft PRs and the AI-SDLC status checks still work; they just "
                 "do not block the Merge button.") from e
         raise
     events.emit(root, "branch_protected", by=_who(), detail=f"{base}: {', '.join(payload['required_status_checks']['contexts'])}")
@@ -614,7 +615,7 @@ def cmd_standards(a: argparse.Namespace) -> None:
     if a.json:
         _out(rows)
         return
-    label = {"default": "Agentic SDLC default", "company": "company default", "edited": "default, edited here",
+    label = {"default": "AI-SDLC default", "company": "company default", "edited": "default, edited here",
              "yours": "yours", "missing": "MISSING"}
     w = max(len(r["path"]) for r in rows)
     for r in rows:
@@ -853,7 +854,7 @@ def cmd_status(a: argparse.Namespace) -> None:
     if not items:
         print("No work items yet. Create one with /sdlc-new \"<title>\".")
         return
-    print(f"Agentic SDLC · {cfg['project']['name']}\n")
+    print(f"AI-SDLC · {cfg['project']['name']}\n")
     print("REQ      Type     " + "".join(f"{SHORT[s]:<9}" for s in STAGE_NAMES) + "Title")
     waiting, blocked = [], []
     for it in items:
@@ -935,7 +936,7 @@ def cmd_upgrade(a: argparse.Namespace) -> None:
 
     root = config.find_root()
     r = upgrade.run(root, a.templates)
-    print(f"Upgraded to Agentic SDLC {r['version']}:")
+    print(f"Upgraded to AI-SDLC {r['version']}:")
     for line in r["changes"]:
         print(f"  {line}")
     events.emit(root, "upgraded", detail=f"agentic-sdlc {r['version']}: {len(r['changes'])} changes")
@@ -964,7 +965,7 @@ def cmd_portfolio(a: argparse.Namespace) -> None:
     if a.serve:
         from .dashboard.server import serve_portfolio
 
-        print(f"Agentic SDLC portfolio ({len(paths)} projects): http://{a.host}:{a.port}  (Ctrl+C to stop)")
+        print(f"AI-SDLC portfolio ({len(paths)} projects): http://{a.host}:{a.port}  (Ctrl+C to stop)")
         serve_portfolio(paths, a.host, a.port)
         return
     data = portfolio.collect(paths)
@@ -996,7 +997,7 @@ def cmd_agents_export(a: argparse.Namespace) -> None:
     """Write the Agentic SDLC agents, orchestrator, prompts, MCP config and AGENTS.md for another AI tool."""
     root, cfg = _ctx()
     if a.host != "copilot":
-        raise state.StateError("Claude Code reads the agents from the Agentic SDLC plugin; nothing to export")
+        raise state.StateError("Claude Code reads the agents from the AI-SDLC plugin; nothing to export")
     for line in hosts.export_copilot(root, cfg):
         print(line)
 
@@ -1048,7 +1049,7 @@ def cmd_dashboard(a: argparse.Namespace) -> None:
     running = _dashboard_at(url)
     if running is not None:  # one dashboard per port: reuse it instead of starting a second one elsewhere
         if Path(running).resolve() == root.resolve():
-            print(f"Agentic SDLC dashboard for {root.name} is already running: {url}")
+            print(f"AI-SDLC dashboard for {root.name} is already running: {url}")
             if not a.no_open:
                 import webbrowser
                 webbrowser.open(url)
@@ -1058,7 +1059,7 @@ def cmd_dashboard(a: argparse.Namespace) -> None:
     if any(k.startswith("CONTEXT_ENGINE_") for k in _apply_connectors()):
         from . import connectors
         connectors.restart_potpie(root)
-    print(f"Agentic SDLC dashboard for {root.name}: {url}  (Ctrl+C to stop)")
+    print(f"AI-SDLC dashboard for {root.name}: {url}  (Ctrl+C to stop)")
     if not a.no_open:
         import webbrowser
         webbrowser.open(url)
@@ -1079,7 +1080,7 @@ def _dashboard_at(url: str) -> str | None:
 def build_parser() -> argparse.ArgumentParser:
     from . import __version__
 
-    p = argparse.ArgumentParser(prog="sdlc", description="Agentic SDLC engine")
+    p = argparse.ArgumentParser(prog="sdlc", description="AI-SDLC by Yogeshwaran Magesh (@yogeshfromchennai), fork maintainer")
     p.add_argument("--version", action="version", version=f"agentic-sdlc {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -1245,7 +1246,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("github", help="GitHub repository settings (person only): `sdlc github protect`")
     gsub = s.add_subparsers(dest="github_cmd", required=True)
-    g = gsub.add_parser("protect", help="require the Agentic SDLC QA and Release statuses on the base branch")
+    g = gsub.add_parser("protect", help="require the AI-SDLC QA and Release statuses on the base branch")
     g.add_argument("--enforce-admins", action=argparse.BooleanOptionalAction, default=True,
                    help="also block admins (default); --no-enforce-admins lets admins override in an emergency")
     g.add_argument("--reviews", type=int, default=0,
@@ -1362,13 +1363,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.set_defaults(fn=cmd_portfolio)
 
-    s = sub.add_parser("agents", help="the Agentic SDLC agents for other AI tools: `sdlc agents export --host copilot`")
+    s = sub.add_parser("agents", help="the AI-SDLC agents for other AI tools: `sdlc agents export --host copilot`")
     asub = s.add_subparsers(dest="agents_cmd", required=True)
     g = asub.add_parser("export", help="write .github/agents, .github/prompts, .vscode/mcp.json and AGENTS.md")
     g.add_argument("--host", choices=list(hosts.HOSTS), default="copilot")
     g.set_defaults(fn=cmd_agents_export)
 
-    s = sub.add_parser("mcp", help="serve Agentic SDLC as an MCP server (stdio) for Copilot, Cursor or any MCP host")
+    s = sub.add_parser("mcp", help="serve AI-SDLC as an MCP server (stdio) for Copilot, Cursor or any MCP host")
     s.add_argument("--root", help="the repo (default: the folder holding sdlc.config.yaml above the cwd)")
     s.set_defaults(fn=cmd_mcp)
 

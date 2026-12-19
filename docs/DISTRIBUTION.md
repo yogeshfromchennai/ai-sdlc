@@ -1,19 +1,23 @@
-# Rolling Agentic SDLC out across a company
+# Rolling AI-SDLC out across a company
 
 ## 1. Publish it from one company repository
-- Host `agentic-sdlc` in a company repository (e.g. `vks-app-dev/agentic-sdlc`). It holds the engine (`src/`), the Claude Code
+- Use [yogeshfromchennai/ai-sdlc](https://github.com/yogeshfromchennai/ai-sdlc) or a company mirror.
+  This fork is maintained by Yogeshwaran Magesh. It holds the engine (`src/`), the Claude Code
   plugin (`plugin/`) and the plugin marketplace (`.claude-plugin/marketplace.json`).
 - Release by tag: bump the version in `pyproject.toml`, `src/agentic_sdlc/__init__.py` and
-  `plugin/.claude-plugin/plugin.json` (a test keeps them equal), add a `CHANGELOG.md` entry, tag `v0.8.0`.
+  `plugin/.claude-plugin/plugin.json` (a test keeps them equal), add a `CHANGELOG.md` entry and tag that version.
 
 ## 2. Install on a machine
 ```bash
-uv tool install "git+https://github.com/vks-app-dev/agentic-sdlc@v0.9.2"      # the sdlc CLI, pinned to a release
-claude plugin marketplace add vks-app-dev/agentic-sdlc                         # the Claude Code plugin
+uv tool install "git+https://github.com/yogeshfromchennai/ai-sdlc@main"
+claude plugin marketplace add yogeshfromchennai/ai-sdlc
 claude plugin install agentic-sdlc@agentic-sdlc
 sdlc --version
 ```
-Upgrade with `uv tool install "git+https://github.com/vks-app-dev/agentic-sdlc@v0.9.2" --force`, then update the plugin
+For reproducible CLI installs, replace `main` with a reviewed commit SHA from this fork. The marketplace and
+plugin names remain `agentic-sdlc`; if already registered, verify the marketplace source before installing.
+
+Upgrade with `uv tool install "git+https://github.com/yogeshfromchennai/ai-sdlc@main" --force`, then update the plugin
 with `/plugin`. Then, in each project, `sdlc upgrade` (and `sdlc doctor`) brings its config and generated files
 up to the new version; commit the result.
 

@@ -104,7 +104,7 @@ def _descriptions(plugin_dir: Path | None) -> dict[str, str]:
     for p in (plugin_dir / "agents").glob("*.md") if plugin_dir and (plugin_dir / "agents").exists() else []:
         m = re.search(r"^description:\s*(.+)$", p.read_text(), re.M)
         if m:
-            d = re.sub(r"^Agentic SDLC [\w/ ]+? stage\.\s*", "", m.group(1)).split(" Use for ")[0]
+            d = re.sub(r"^(?:AI-SDLC|Agentic SDLC) [\w/ ]+? stage\.\s*", "", m.group(1)).split(" Use for ")[0]
             out[p.stem] = d.strip()
     return out
 

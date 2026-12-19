@@ -1,5 +1,5 @@
 ---
-description: Show the Agentic SDLC pipeline board, gates waiting for approval, blocked tasks and recent agent activity.
+description: Show the AI-SDLC pipeline board, gates waiting for approval, blocked tasks and recent agent activity.
 argument-hint: "[REQ-xxx]"
 allowed-tools: Bash(sdlc status:*), Bash(sdlc log:*)
 ---

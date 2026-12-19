@@ -1,7 +1,7 @@
-# Agentic SDLC agent evals
+# AI-SDLC agent evals
 
 Cases for `claude plugin eval` (Claude Code 2.1.224 or later). Each case builds a small repo with its
-`scaffold.sh`, asks the orchestrator to hand one job to one Agentic SDLC agent, and grades the result with regex,
+`scaffold.sh`, asks the orchestrator to hand one job to one AI-SDLC agent, and grades the result with regex,
 tool-use, file and judge-model graders.
 
 | Case | Checks that |

@@ -187,7 +187,7 @@ function CommitDialog({ blocker, req, onClose, onDone }: { blocker: Blocker; req
   const [chosen, setChosen] = useState<string[]>(files);
   const [target, setTarget] = useState(recommended);
   const [message, setMessage] = useState(itemReq ? `${itemReq}: commit work-item files`
-    : "Project setup: Agentic SDLC config, standards and scripts");
+    : "Project setup: AI-SDLC config, standards and scripts");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const toBase = target !== current;

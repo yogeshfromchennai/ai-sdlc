@@ -199,7 +199,7 @@ def _check_type(wtype: str) -> None:
 
 
 def new_item(root: Path, cfg: dict[str, Any], title: str, wtype: str = "feature",
-             links: list[dict[str, str]] | None = None) -> dict[str, Any]:
+             links: list[dict[str, str]] | None = None, *, jira: dict[str, Any] | None = None) -> dict[str, Any]:
     _check_type(wtype)
     links = list({(x["rel"], x["req"]): x for x in links or []}.values())
     for link in links or []:
@@ -218,6 +218,8 @@ def new_item(root: Path, cfg: dict[str, Any], title: str, wtype: str = "feature"
         if first is None:
             raise StateError(f"No stage runs for a {wtype}: check work_types and stages in sdlc.config.yaml")
         item.update(current_stage=first, stages=_fresh_stages(item, cfg), tasks=[], history=[])
+        if jira is not None:
+            item["jira"] = jira  # Recover the link even if spec generation or the intake map write is interrupted.
         _history(item, "created", title=title, type=wtype)
         _path(root, req).write_text(json.dumps(item, indent=2))
     finally:

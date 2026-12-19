@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "agentic-sdlc/event.schema.json",
-  "title": "Agentic SDLC event (one line of .sdlc/events.jsonl)",
+  "title": "AI-SDLC event (one line of .sdlc/events.jsonl)",
   "type": "object",
   "required": ["ts", "source", "event"],
   "properties": {
